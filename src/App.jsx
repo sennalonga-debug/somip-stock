@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import {
   LayoutDashboard, Factory, ArrowDownCircle, ArrowUpCircle, ClipboardList,
   Truck, AlertTriangle, Plus, X, Trash2, Pencil, Fuel, RotateCcw, Check,
   Users, History, Loader2, CheckCircle2, AlertCircle, CloudOff, Thermometer,
   FileBarChart, Download, Printer, TrendingDown, TrendingUp, LogOut, Lock, Mail, Menu, ImagePlus, Palette,
-  ChevronsLeft, ChevronsRight, Eye, EyeOff, Clock, Calculator, ArrowRightLeft,
+  ChevronsLeft, ChevronsRight, Eye, EyeOff, Clock, Calculator, ArrowRightLeft, Sun, Moon,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
@@ -21,30 +22,42 @@ import { VCF_MIN_DENSITY, VCF_MAX_DENSITY, GESTOCK_VCF_DENS_MIN, GESTOCK_VCF_DEN
 /* ------------------------------------------------------------------ */
 /* Design tokens                                                       */
 /* ------------------------------------------------------------------ */
-const C = {
-  blue: "#0071BD",
-  blueDark: "#00588F",
-  navy: "#0A1F33",
-  navyLight: "#12304C",
-  orange: "#F16B16",
-  ink: "#16212D",
-  sub: "#5B6B7A",
-  bg: "#F3F5F8",
-  bgAlt: "#EDF1F5",
-  border: "#E4E8EC",
-  borderLight: "#EEF1F4",
-  success: "#1E8A5F",
-  danger: "#C63C3C",
-  warning: "#D98B12",
-  cardShadow: "0 1px 2px rgba(16,30,45,0.04), 0 4px 16px rgba(16,30,45,0.05)",
-  cardShadowHover: "0 2px 6px rgba(16,30,45,0.06), 0 10px 28px rgba(16,30,45,0.09)",
+// Palette « FUELTRACK » : fond bleu nuit, cartes sombres à bordure fine, un seul accent ambre.
+// C est un objet muté volontairement (applyMode ci-dessous) : chaque usage existant de C.xxx dans
+// tout le fichier suit automatiquement le mode clair / sombre choisi.
+const PALETTES = {
+  dark: {
+    bg: "#0A1522", bgAlt: "#0E1B2B", card: "#112033", card2: "#16293F", inputBg: "#0D1A2A",
+    border: "#223A52", borderLight: "#1A2E44", ink: "#E9EFF5", sub: "#9DB0C3",
+    blue: "#F2B01E", blueDark: "#D99A0C", orange: "#F0803C", onAccent: "#111827",
+    navy: "#07111D", navyLight: "#0B1A2A",
+    success: "#34C27A", danger: "#EF5350", warning: "#F2B01E",
+    cardShadow: "none", cardShadowHover: "none",
+  },
+  light: {
+    bg: "#EEF1F5", bgAlt: "#E6EBF0", card: "#FFFFFF", card2: "#F4F6F9", inputBg: "#FFFFFF",
+    border: "#C9D3DE", borderLight: "#E4EAF0", ink: "#0F1D2B", sub: "#4B5E73",
+    blue: "#8F5F00", blueDark: "#744C00", orange: "#C2500A", onAccent: "#FFFFFF",
+    navy: "#0A1F33", navyLight: "#12304C",
+    success: "#1A7F55", danger: "#C0362C", warning: "#A86A00",
+    cardShadow: "0 1px 2px rgba(16,30,45,0.05)", cardShadowHover: "0 2px 8px rgba(16,30,45,0.08)",
+  },
 };
+// Couleurs fixes de l'accent (boutons, onglet actif) — identiques dans les deux modes.
+const ACCENT = "#F2B01E";
+const ACCENT_DARK = "#D99A0C";
+const ACCENT_INK = "#111827";
+const C = { ...PALETTES.dark };
+function applyMode(mode) { Object.assign(C, PALETTES[mode === "light" ? "light" : "dark"]); }
+// Couleurs de marque réglables (Réglages) : utilisées uniquement par les exports PDF / PowerPoint,
+// qui gardent leur apparence d'origine quel que soit le mode de l'écran.
+const C_BRAND = { blue: "#0071BD", orange: "#F16B16" };
 // Applique les 2 couleurs principales personnalisées (Superviseur, page Réglages) à toute
 // l'application — C est un objet muté volontairement, pas remplacé, pour que chaque usage
 // existant de C.blue/C.orange dans tout le fichier reflète automatiquement le nouveau thème.
 function applyTheme(primary, accent) {
-  if (primary && /^#[0-9A-Fa-f]{6}$/.test(primary)) C.blue = primary;
-  if (accent && /^#[0-9A-Fa-f]{6}$/.test(accent)) C.orange = accent;
+  if (primary && /^#[0-9A-Fa-f]{6}$/.test(primary)) C_BRAND.blue = primary;
+  if (accent && /^#[0-9A-Fa-f]{6}$/.test(accent)) C_BRAND.orange = accent;
 }
 // Logo personnalisé (Superviseur, page Réglages) — lu directement par ReportHeader et les
 // exports PDF/PowerPoint, sans avoir à faire transiter les réglages dans tous les rapports.
@@ -112,14 +125,14 @@ const rowToSettings = (r) => r ? {
 } : SETTINGS_SEED;
 
 const TYPE_META = {
-  reception: { label: "Réception", color: C.success, sign: "+" },
-  sortie: { label: "Vente", color: C.ink, sign: "" },
-  sortie_camion: { label: "Sortie vers camion laitier", color: C.orange, sign: "−" },
-  retour_camion: { label: "Retour camion (cuve)", color: C.success, sign: "+" },
-  retour_cuve_camion: { label: "Retour cuve (camion)", color: C.danger, sign: "−" },
-  ajustement: { label: "Ajustement d'inventaire", color: C.blue, sign: "±" },
-  transfert: { label: "Transfert entre sites", color: C.blue, sign: "±" },
-  transfert_camion: { label: "Transfert entre camions", color: C.blue, sign: "±" },
+  reception: { label: "Réception", get color() { return C.success; }, sign: "+" },
+  sortie: { label: "Vente", get color() { return C.ink; }, sign: "" },
+  sortie_camion: { label: "Sortie vers camion laitier", get color() { return C.orange; }, sign: "−" },
+  retour_camion: { label: "Retour camion (cuve)", get color() { return C.success; }, sign: "+" },
+  retour_cuve_camion: { label: "Retour cuve (camion)", get color() { return C.danger; }, sign: "−" },
+  ajustement: { label: "Ajustement d'inventaire", get color() { return C.blue; }, sign: "±" },
+  transfert: { label: "Transfert entre sites", get color() { return C.blue; }, sign: "±" },
+  transfert_camion: { label: "Transfert entre camions", get color() { return C.blue; }, sign: "±" },
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -239,15 +252,15 @@ function classifyEcart(ecartL, theorique, objectif) {
 }
 
 const NATURE_META = {
-  perte: { label: "Perte", color: C.danger },
-  gain: { label: "Gain", color: C.success },
-  neutre: { label: "Aucun écart", color: C.sub },
+  perte: { label: "Perte", get color() { return C.danger; } },
+  gain: { label: "Gain", get color() { return C.success; } },
+  neutre: { label: "Aucun écart", get color() { return C.sub; } },
 };
 
 const CONFORMITE_META = {
-  conforme: { label: "Conforme à l'objectif", color: C.success },
-  non_conforme: { label: "Hors objectif (freinte)", color: C.danger },
-  a_verifier: { label: "Excédent à vérifier", color: C.warning },
+  conforme: { label: "Conforme à l'objectif", get color() { return C.success; } },
+  non_conforme: { label: "Hors objectif (freinte)", get color() { return C.danger; } },
+  a_verifier: { label: "Excédent à vérifier", get color() { return C.warning; } },
 };
 
 // Conversion à 15 °C : voir vcf15.js (partagé avec le module Bilans matières).
@@ -295,7 +308,7 @@ const aMesureSite = (m) => nombreSaisi(m.temperatureSite) && nombreSaisi(m.densi
 // Réception de gasoil avec un N° de bon de livraison mais sans mesure site (anciennes saisies) : valable, simplement signalée.
 const receptionSansMesureSite = (m) => m.type === "reception" && (m.product || "gasoil") === "gasoil" && String(m.ref || "").trim() !== "" && !aMesureSite(m);
 function PastilleMesureManquante() {
-  return <span title="Température et densité prélevées sur site non saisies pour ce bon : la réception reste valable, à compléter." style={{ display: "inline-block", background: "#FDEBD3", color: "#B45309", borderRadius: 10, padding: "1px 8px", fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}>mesure site manquante</span>;
+  return <span title="Température et densité prélevées sur site non saisies pour ce bon : la réception reste valable, à compléter." style={{ display: "inline-block", background: "rgba(242,176,30,0.2)", color: "#B45309", borderRadius: 10, padding: "1px 8px", fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}>mesure site manquante</span>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -466,7 +479,7 @@ async function exportToPdf({ filename, title, period, columns, rows, totalsRow, 
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const [pR, pG, pB] = hexToRgb(C.blue), [aR, aG, aB] = hexToRgb(C.orange);
+  const [pR, pG, pB] = hexToRgb(C_BRAND.blue), [aR, aG, aB] = hexToRgb(C_BRAND.orange);
   const marginX = 32;
 
   // Bandeau bicolore SOMIP.
@@ -862,7 +875,7 @@ async function exportInventairesRapidePdf({ rows, startDate, endDate, filename }
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 40;
-  const [pR, pG, pB] = hexToRgb(C.blue);
+  const [pR, pG, pB] = hexToRgb(C_BRAND.blue);
 
   doc.setFillColor(pR, pG, pB);
   doc.rect(0, 0, pageWidth, 7, "F");
@@ -960,7 +973,7 @@ async function exportInventaireOfficielToPdf(inv, site, productStocks, extra) {
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const [pR, pG, pB] = hexToRgb(C.blue), [aR, aG, aB] = hexToRgb(C.orange);
+  const [pR, pG, pB] = hexToRgb(C_BRAND.blue), [aR, aG, aB] = hexToRgb(C_BRAND.orange);
   const marginX = 40;
   const fullWidth = pageWidth - marginX * 2;
 
@@ -1275,7 +1288,7 @@ async function exportInventaireOfficielLubCombinedPdf(records, site, productStoc
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const [pR, pG, pB] = LUB_PDF_BLUE, [aR, aG, aB] = hexToRgb(C.orange);
+  const [pR, pG, pB] = LUB_PDF_BLUE, [aR, aG, aB] = hexToRgb(C_BRAND.orange);
   const marginX = 40;
   const fullWidth = pageWidth - marginX * 2;
   const ref = records[0];
@@ -2567,7 +2580,7 @@ function SyncIndicator({ status, lastSync }) {
 /* ------------------------------------------------------------------ */
 /* Écran de connexion / inscription                                     */
 /* ------------------------------------------------------------------ */
-function AuthScreen() {
+function AuthScreen({ mode = "dark", onToggleTheme }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -2622,23 +2635,26 @@ function AuthScreen() {
   // Styles entièrement autonomes : tout est écrit ici, sans dépendre d'aucune classe globale de
   // l'application (celle-ci ne charge son style commun qu'une fois connecté, jamais avant).
   const SYS_FONT = "-apple-system, 'Segoe UI', Arial, Helvetica, sans-serif";
-  const RED = "#E0352B";
-  const RED_HOVER = "#C62A21";
+  const RED = ACCENT;
+  const RED_HOVER = ACCENT_DARK;
+  const T = mode === "light"
+    ? { page: "#EEF1F5", card: "#FFFFFF", field: "#F4F6F9", line: "#C9D3DE", ink: "#0F1D2B", sub: "#4B5E73", link: "#8F5F00", err: "#C0362C", ok: "#1A7F55" }
+    : { page: "#0A1522", card: "#112033", field: "#0D1A2A", line: "#223A52", ink: "#E9EFF5", sub: "#9DB0C3", link: "#F2B01E", err: "#FF8A80", ok: "#6FD3A0" };
   const inputWrap = { position: "relative", marginBottom: 14 };
-  const inputIcon = { position: "absolute", left: 16, top: "50%", transform: "translateY(-50%)", color: "#A7AFB9", pointerEvents: "none" };
+  const inputIcon = { position: "absolute", left: 16, top: "50%", transform: "translateY(-50%)", color: T.sub, pointerEvents: "none" };
   const inputBase = {
     width: "100%", height: 52, boxSizing: "border-box", padding: "0 16px 0 46px", fontSize: 15,
-    fontFamily: SYS_FONT, color: "#1A2330", background: "#F7F8FA", borderRadius: 14,
-    border: "1.5px solid transparent", outline: "none", transition: "border-color .15s ease, background .15s ease",
+    fontFamily: SYS_FONT, color: T.ink, background: T.field, borderRadius: 6,
+    border: `1.5px solid ${T.line}`, outline: "none", transition: "border-color .15s ease, background .15s ease",
   };
-  const inputFocus = { borderColor: RED, background: "#fff", boxShadow: `0 0 0 3px ${RED}1A` };
+  const inputFocus = { borderColor: RED, background: T.card, boxShadow: `0 0 0 3px ${RED}33` };
 
   return (
-    <div className="somip-auth-root" style={{ minHeight: "100%", width: "100%", fontFamily: SYS_FONT, display: "flex", background: "#F4F5F7" }}>
+    <div className="somip-auth-root" style={{ minHeight: "100%", width: "100%", fontFamily: SYS_FONT, display: "flex", background: T.page, position: "relative" }}>
       <style>{`
         @keyframes somipAuthSpin { to { transform: rotate(360deg); } }
         .somip-auth-left { flex: 1 1 480px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px 24px; }
-        .somip-auth-right { flex: 1 1 52%; position: relative; overflow: hidden; margin: 18px 18px 18px 0; border-radius: 24px; }
+        .somip-auth-right { flex: 1 1 52%; position: relative; overflow: hidden; margin: 18px 18px 18px 0; border-radius: 8px; }
         .somip-auth-mobile-tagline { display: none; }
         @media (max-width: 860px) {
           .somip-auth-right { display: none !important; }
@@ -2646,22 +2662,29 @@ function AuthScreen() {
         }
       `}</style>
 
+      {onToggleTheme && (
+        <button type="button" onClick={onToggleTheme} data-testid="theme-toggle-login" title={mode === "light" ? "Passer en mode sombre" : "Passer en mode clair"} aria-label="Basculer entre mode clair et mode sombre"
+          style={{ position: "absolute", top: 14, right: 14, zIndex: 5, width: 38, height: 38, borderRadius: 6, border: `1px solid ${T.line}`, background: T.card, color: T.link, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          {mode === "light" ? <Moon size={17} /> : <Sun size={17} />}
+        </button>
+      )}
       <div className="somip-auth-left">
-        <div style={{ width: "100%", maxWidth: 380, background: "#fff", borderRadius: 24, boxShadow: "0 10px 40px rgba(20,30,45,0.08)", padding: "40px 32px 32px" }}>
+        <div style={{ position: "relative", overflow: "hidden", width: "100%", maxWidth: 380, background: T.card, border: `1px solid ${T.line}`, borderRadius: 8, padding: "46px 32px 32px" }}>
+          <div style={{ position: "absolute", top: 0, left: 0, right: 0, background: "repeating-linear-gradient(135deg, #F2C200 0 10px, #111 10px 20px)", height: 7 }} />
 
           <div style={{ textAlign: "center", marginBottom: 26 }}>
             {logoUrl ? (
-              <img src={logoUrl} alt="Logo SOMIP" style={{ width: "min(170px, 100%)", height: "auto", objectFit: "contain", margin: "0 auto", display: "block" }} />
+              <img src={logoUrl} alt="Logo SOMIP" style={{ width: "min(170px, 100%)", height: "auto", objectFit: "contain", margin: "0 auto", display: "block", background: "#fff", padding: 10, borderRadius: 8, boxSizing: "content-box" }} />
             ) : (
-              <div style={{ width: 72, height: 72, borderRadius: 18, background: RED, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <Fuel size={32} color="#fff" />
+              <div style={{ width: 72, height: 72, borderRadius: 8, background: RED, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Fuel size={32} color={ACCENT_INK} />
               </div>
             )}
-            <div className="somip-auth-mobile-tagline" style={{ fontSize: 12, color: "#8893A1", marginTop: 8 }}>SOMIP SARL — La technologie des fluides</div>
+            <div className="somip-auth-mobile-tagline" style={{ fontSize: 12, color: T.sub, marginTop: 8 }}>SOMIP SARL — La technologie des fluides</div>
           </div>
 
-          <h1 style={{ fontSize: 24, fontWeight: 800, color: "#1A2330", textAlign: "center", margin: "0 0 4px" }}>Bienvenue</h1>
-          <div style={{ fontSize: 13, color: "#8893A1", textAlign: "center", marginBottom: 28 }}>Connectez-vous à SOMIP Stock</div>
+          <h1 style={{ fontSize: 24, fontWeight: 800, color: T.ink, textAlign: "center", margin: "0 0 4px" }}>Bienvenue</h1>
+          <div style={{ fontSize: 13, color: T.sub, textAlign: "center", marginBottom: 28 }}>Connectez-vous à SOMIP Stock</div>
 
           <div style={inputWrap}>
             <Mail size={17} style={inputIcon} />
@@ -2684,62 +2707,62 @@ function AuthScreen() {
             <button
               type="button" onClick={() => setShowPassword((v) => !v)}
               title={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-              style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", width: 34, height: 34, border: "none", background: "transparent", cursor: "pointer", color: "#8893A1", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 8 }}
+              style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", width: 34, height: 34, border: "none", background: "transparent", cursor: "pointer", color: T.sub, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 6 }}
             >
               {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
             </button>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "2px 0 22px" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "#5B6B7A", cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.sub, cursor: "pointer" }}>
               <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} style={{ width: 14, height: 14, cursor: "pointer" }} />
               Se souvenir de moi
             </label>
             <button
               type="button" onClick={forgotPassword} disabled={resetBusy}
-              style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 12.5, color: RED, fontWeight: 600, padding: 0 }}
+              style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 12.5, color: T.link, fontWeight: 700, padding: 0 }}
             >
               Mot de passe oublié ?
             </button>
           </div>
 
-          {error && <p style={{ color: "#C0362C", fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{error}</p>}
-          {info && <p style={{ color: "#1E7A45", fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{info}</p>}
+          {error && <p style={{ color: T.err, fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{error}</p>}
+          {info && <p style={{ color: T.ok, fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{info}</p>}
 
           <button
             onClick={submit} disabled={busy}
             onMouseEnter={() => setBtnHover(true)} onMouseLeave={() => setBtnHover(false)}
             style={{
-              width: "100%", height: 52, borderRadius: 14, border: "none", cursor: busy ? "default" : "pointer",
-              background: btnHover && !busy ? RED_HOVER : RED, color: "#fff", fontSize: 15.5, fontWeight: 700,
+              width: "100%", height: 52, borderRadius: 6, border: "none", cursor: busy ? "default" : "pointer",
+              background: btnHover && !busy ? RED_HOVER : RED, color: ACCENT_INK, fontSize: 15.5, fontWeight: 800,
               display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
               opacity: busy ? 0.85 : 1, transition: "background .15s ease", fontFamily: SYS_FONT,
-              boxShadow: `0 8px 20px ${RED}40`,
             }}
           >
             {busy ? (
               <svg width="16" height="16" viewBox="0 0 24 24" style={{ animation: "somipAuthSpin .8s linear infinite" }}>
-                <circle cx="12" cy="12" r="9" stroke="rgba(255,255,255,0.35)" strokeWidth="3" fill="none" />
-                <path d="M21 12a9 9 0 0 0-9-9" stroke="#fff" strokeWidth="3" fill="none" strokeLinecap="round" />
+                <circle cx="12" cy="12" r="9" stroke="rgba(17,24,39,0.3)" strokeWidth="3" fill="none" />
+                <path d="M21 12a9 9 0 0 0-9-9" stroke="#111827" strokeWidth="3" fill="none" strokeLinecap="round" />
               </svg>
             ) : null}
             {busy ? "Connexion…" : "Se connecter"}
           </button>
 
-          <p style={{ marginTop: 18, fontSize: 11.5, color: "#B0B8C1", textAlign: "center" }}>
+          <p style={{ marginTop: 18, fontSize: 11.5, color: T.sub, textAlign: "center" }}>
             Besoin d'un accès ? Contacte un Superviseur.
           </p>
         </div>
 
-        <p style={{ marginTop: 22, fontSize: 10.5, color: "#B0B8C1", textAlign: "center" }}>© 2026 SOMIP</p>
+        <p style={{ marginTop: 22, fontSize: 10.5, color: T.sub, textAlign: "center" }}>© 2026 SOMIP</p>
       </div>
 
       <div className="somip-auth-right" style={{
         background: bgUrl
           ? `url(${bgUrl}) center/cover no-repeat`
-          : `linear-gradient(155deg, #E0352B 0%, #0A1F33 100%)`,
+          : `linear-gradient(155deg, #16293F 0%, #07111D 100%)`,
       }}>
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(0deg, rgba(10,16,24,0.82) 0%, rgba(10,16,24,0.15) 45%, rgba(10,16,24,0) 65%)" }} />
+        <div style={{ position: "absolute", top: 0, left: 0, right: 0, background: "repeating-linear-gradient(135deg, #F2C200 0 10px, #111 10px 20px)", height: 7 }} />
         <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "40px 44px" }}>
           <div style={{ fontSize: 24, fontWeight: 800, color: "#fff", lineHeight: 1.3 }}>SOMIP SARL — La technologie des fluides</div>
           <div style={{ fontSize: 14, color: "rgba(255,255,255,0.88)", marginTop: 8 }}>Gestion du stock de gasoil — Zone Sud-Est, Gabon</div>
@@ -2755,6 +2778,20 @@ function AuthScreen() {
 /* ------------------------------------------------------------------ */
 export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
+  // Mode d'affichage (clair / sombre), mémorisé sur cet appareil. À l'impression, on passe
+  // temporairement en clair pour que les pages imprimées restent lisibles sur papier.
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem("somip_theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } });
+  const [printing, setPrinting] = useState(false);
+  const toggleTheme = () => setTheme((t) => { const n = t === "light" ? "dark" : "light"; try { localStorage.setItem("somip_theme", n); } catch (e) { /* stockage indisponible : le choix reste valable pour la session */ } return n; });
+  const mode = printing ? "light" : theme;
+  applyMode(mode);
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
+  }, []);
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [isOfflineStart, setIsOfflineStart] = useState(false);
@@ -3992,7 +4029,7 @@ export default function App() {
     );
   }
 
-  if (!session) return <AuthScreen />;
+  if (!session) return <AuthScreen mode={mode} onToggleTheme={toggleTheme} />;
 
   if (loadError) {
     return (
@@ -4030,36 +4067,35 @@ export default function App() {
         .somip-mono { font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
         .somip-scroll { overflow-y: auto; }
         .somip-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
-        .somip-scroll::-webkit-scrollbar-thumb { background: #C7CED6; border-radius: 4px; }
-        .somip-nav-section { color:#5C7288; font-size:10.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:16px 14px 6px; }
-        .somip-nav-item { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:9px; color:#AEBBC8; cursor:pointer; font-size:13.5px; font-weight:500; transition: background .16s ease, color .16s ease, transform .1s ease; border:none; background:transparent; width:100%; text-align:left; position:relative; }
-        .somip-nav-item:hover { background: rgba(255,255,255,0.08); color:#fff; }
-        .somip-nav-item:active { transform: scale(0.98); }
-        .somip-nav-item.active { background: linear-gradient(90deg, ${C.blue}, ${C.blueDark}); color:#fff; box-shadow: 0 2px 10px rgba(0,113,189,0.35); }
-        .somip-nav-item.active::before { content:''; position:absolute; left:-14px; top:50%; transform:translateY(-50%); width:3px; height:18px; background:${C.orange}; border-radius:0 3px 3px 0; }
-        .somip-btn { display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:9px; font-size:13.5px; font-weight:600; cursor:pointer; border:1px solid transparent; transition:opacity .15s ease, background .15s ease, transform .08s ease, box-shadow .15s ease; }
+        .somip-scroll::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 4px; }
+        .somip-nav-section { color:#6F869C; font-size:10.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; padding:16px 14px 6px; }
+        .somip-nav-item { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:6px; color:#B4C2CF; cursor:pointer; font-size:13.5px; font-weight:600; background:transparent; border:none; width:100%; text-align:left; font-family:inherit; transition: background .12s ease, color .12s ease; position:relative; }
+        .somip-nav-item:hover { background: rgba(255,255,255,0.07); color:#fff; }
+        .somip-nav-item.active { background: ${ACCENT}; color:${ACCENT_INK}; }
+        .somip-nav-item.active::before { display:none; }
+        .somip-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:10px 16px; border-radius:6px; font-size:13.5px; font-weight:700; cursor:pointer; border:1px solid transparent; transition:opacity .12s ease; font-family:inherit; }
         .somip-btn:hover { opacity:0.92; }
-        .somip-btn:active { transform: scale(0.98); }
         .somip-btn:disabled { opacity:0.45; cursor:not-allowed; }
-        .somip-btn-primary { background: linear-gradient(135deg, ${C.blue}, ${C.blueDark}); color:#fff; box-shadow: 0 2px 8px rgba(0,113,189,0.28); }
-        .somip-btn-secondary { background: linear-gradient(135deg, ${C.orange}, #D85A0C); color:#fff; box-shadow: 0 2px 8px rgba(241,107,22,0.28); }
-        .somip-btn-ghost { background:#fff; color:${C.ink}; border-color:${C.border}; }
-        .somip-btn-ghost:hover { background:${C.bg}; opacity:1; }
-        .somip-input, .somip-select, .somip-textarea { width:100%; padding:9px 11px; border-radius:8px; border:1.5px solid ${C.border}; font-size:13.5px; font-family:inherit; color:${C.ink}; background:#fff; transition: border-color .15s ease, box-shadow .15s ease; }
-        .somip-input:focus, .somip-select:focus, .somip-textarea:focus { outline:none; border-color:${C.blue}; box-shadow:0 0 0 3.5px rgba(0,113,189,0.12); }
-        .somip-label { font-size:12px; font-weight:600; color:${C.sub}; margin-bottom:5px; display:block; }
+        .somip-btn-primary { background:${ACCENT}; color:${ACCENT_INK}; }
+        .somip-btn-secondary { background:${C.card2}; color:${C.ink}; border-color:${C.border}; }
+        .somip-btn-ghost { background:${C.card2}; color:${C.ink}; border-color:${C.border}; }
+        .somip-btn-ghost:hover { background:${C.bgAlt}; opacity:1; }
+        .somip-input, .somip-select, .somip-textarea { width:100%; padding:10px 11px; border-radius:6px; border:1.5px solid ${C.border}; font-size:14px; font-family:inherit; color:${C.ink}; background:${C.inputBg}; color-scheme:${C.bg === "#0A1522" ? "dark" : "light"}; }
+        .somip-input::placeholder, .somip-textarea::placeholder { color:${C.sub}; opacity:.7; }
+        .somip-input:focus, .somip-select:focus, .somip-textarea:focus { outline:none; border-color:${ACCENT}; box-shadow:0 0 0 3px rgba(242,176,30,0.22); }
+        .somip-label { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:${C.sub}; margin-bottom:5px; display:block; }
         .somip-table { width:100%; border-collapse:collapse; }
-        .somip-table th { text-align:left; font-size:10.5px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; color:${C.sub}; padding:11px 12px; border-bottom:1.5px solid ${C.border}; white-space:nowrap; background:${C.bgAlt}; }
-        .somip-table th:first-child { border-top-left-radius:10px; }
-        .somip-table th:last-child { border-top-right-radius:10px; }
-        .somip-table td { padding:11px 12px; font-size:13px; border-bottom:1px solid ${C.borderLight}; transition: background .1s ease; }
-        .somip-table tr:hover td { background:#FAFBFD; }
+        .somip-table th { text-align:left; font-size:10.5px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:${C.sub}; padding:11px 12px; border-bottom:1.5px solid ${C.border}; white-space:nowrap; }
+        .somip-table td { padding:11px 12px; font-size:13px; border-bottom:1px solid ${C.borderLight}; }
+        .somip-table tr:hover td { background:${C.card2}; }
         .somip-table tr:last-child td { border-bottom:none; }
-        .somip-panel { background:#fff; border:1px solid ${C.border}; border-radius:14px; box-shadow: ${C.cardShadow}; }
-        .somip-tab { padding:8px 16px; border-radius:20px; font-size:13px; font-weight:600; cursor:pointer; border:1.5px solid ${C.border}; background:#fff; color:${C.sub}; transition: background .15s ease, color .15s ease, border-color .15s ease; }
-        .somip-tab:hover { border-color:${C.blue}; color:${C.blue}; }
-        .somip-tab.active { background:${C.ink}; color:#fff; border-color:${C.ink}; }
-        .somip-fade { animation: somipFade .25s ease; }
+        .somip-panel { background:${C.card}; border:1px solid ${C.border}; border-radius:8px; box-shadow: ${C.cardShadow}; }
+        .somip-tab { padding:8px 16px; border-radius:6px; font-size:13px; font-weight:700; cursor:pointer; border:1.5px solid ${C.border}; background:${C.card}; color:${C.sub}; font-family:inherit; }
+        .somip-tab:hover { border-color:${ACCENT}; color:${C.ink}; }
+        .somip-tab.active { background:${ACCENT}; color:${ACCENT_INK}; border-color:${ACCENT}; }
+        .somip-hatch { height: 7px; flex-shrink: 0; background: repeating-linear-gradient(135deg, #F2C200 0 10px, #111 10px 20px); }
+        .somip-header-logo { display: none; }
+        .somip-fade { animation: none; }
         @keyframes somipFade { from { opacity:0; transform:translateY(4px);} to {opacity:1; transform:none;} }
         @keyframes somipSpin { to { transform: rotate(360deg); } }
 
@@ -4071,11 +4107,8 @@ export default function App() {
         1400-2000px), un dégradé en % s'étire tellement que ses couleurs deviennent invisibles.
         Une taille fixe garantit la même variation de couleur visible quelle que soit la largeur. */
         @keyframes somipBgDrift { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
-        .somip-animated-bg {
-          background-color: ${C.bg};
-          background-image: linear-gradient(115deg, ${C.navy}26 0%, ${C.danger}1F 22%, ${C.orange}29 45%, ${C.navy}1A 68%, ${C.danger}24 100%);
-          background-size: 1400px 1400px;
-        }
+        .somip-animated-bg { background-color: ${C.bg}; background-image: none; }
+        .somip-wave-a, .somip-wave-b, .somip-navy-animated-overlay { display: none !important; }
         @keyframes somipWaveA { from { transform: translateX(0); } to { transform: translateX(-50%); } }
         @keyframes somipWaveB { from { transform: translateX(-50%); } to { transform: translateX(0); } }
         .somip-wave-a { animation: somipWaveA 46s linear infinite; }
@@ -4084,14 +4117,7 @@ export default function App() {
         chaud contraste davantage avec le texte gris pâle du menu et nuit à sa lisibilité à
         certaines phases de l'animation). Fondu doux, jamais de bande nette. */
         @keyframes somipNavyDrift { 0%, 100% { background-position: 0% 0%; } 50% { background-position: 100% 100%; } }
-        .somip-navy-animated-overlay {
-          position: absolute; inset: 0; background-size: 320% 320%;
-          background-image: linear-gradient(115deg, ${C.blue}14 0%, transparent 45%, transparent 55%, ${C.blue}14 100%);
-          pointer-events: none;
-        }
         @media (prefers-reduced-motion: no-preference) {
-          .somip-animated-bg { animation: somipBgDrift 26s ease-in-out infinite; }
-          .somip-navy-animated-overlay { animation: somipNavyDrift 24s ease-in-out infinite; }
         }
         @media (prefers-reduced-motion: reduce) {
           .somip-animated-bg, .somip-wave-a, .somip-wave-b, .somip-navy-animated-overlay { animation: none !important; }
@@ -4103,14 +4129,14 @@ export default function App() {
         .somip-print-only { display: none; }
         .somip-mobile-toggle { display: none; }
         .somip-mobile-backdrop { position: fixed; inset: 0; background: rgba(6,15,25,0.55); backdrop-filter: blur(1px); z-index: 35; }
-        .somip-kpi-card { transition: transform .18s ease, box-shadow .18s ease; }
-        .somip-kpi-card:hover { transform: translateY(-2px); box-shadow: ${C.cardShadowHover}; }
+        .somip-kpi-card { }
         @media (max-width: 860px) {
           .somip-mobile-toggle { display: inline-flex !important; }
           .somip-mobile-toggle-desktop { display: none !important; }
           .somip-sidebar { position: fixed !important; top: 0; left: 0; bottom: 0; width: 226px !important; z-index: 40; transform: translateX(-105%); transition: transform .22s ease; box-shadow: 6px 0 28px rgba(0,0,0,0.28); }
           .somip-sidebar.open { transform: translateX(0); }
           .somip-header { padding: 12px 14px !important; }
+          .somip-header-logo { display: flex !important; }
           .somip-scroll { padding: 14px !important; }
         }
         @media print {
@@ -4129,15 +4155,15 @@ export default function App() {
         <div className="somip-navy-animated-overlay" style={{ opacity: 0.5 }} />
         <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 22px", overflow: "hidden" }}>
           {settings.logoUrl ? (
-            <img src={settings.logoUrl} alt="Logo" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover", flexShrink: 0 }} />
+            <img src={settings.logoUrl} alt="Logo SOMIP" style={{ width: 40, height: 40, borderRadius: 6, objectFit: "contain", background: "#fff", padding: 3, flexShrink: 0 }} />
           ) : (
-            <div style={{ width: 32, height: 32, borderRadius: 8, background: `linear-gradient(135deg, ${C.blue}, ${C.blueDark})`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Fuel size={17} color="#fff" />
+            <div style={{ width: 40, height: 40, borderRadius: 6, background: ACCENT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              <Fuel size={20} color={ACCENT_INK} />
             </div>
           )}
           {!sidebarCollapsed && (
             <div style={{ whiteSpace: "nowrap" }}>
-              <div style={{ color: "#fff", fontWeight: 800, fontSize: 14.5, letterSpacing: 0.2 }}>SOMIP</div>
+              <div style={{ color: "#fff", fontWeight: 800, fontSize: 16, letterSpacing: 0.4 }}>SOMIP</div>
               <div style={{ color: "#8CA0B4", fontSize: 10, fontWeight: 500 }}>La technologie des fluides</div>
             </div>
           )}
@@ -4176,25 +4202,28 @@ export default function App() {
 
       {/* Main */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <header className="somip-header" style={{ padding: "16px 28px", borderBottom: `1px solid ${C.border}`, boxShadow: "0 1px 0 rgba(16,30,45,0.02), 0 2px 10px rgba(16,30,45,0.03)", display: "flex", alignItems: "center", justifyContent: "space-between", background: "#fff", gap: 16, flexWrap: "wrap" }}>
+        <header className="somip-header" style={{ padding: "14px 28px", background: "#0D1B2C", color: "#E9EFF5", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <button className="somip-mobile-toggle" onClick={() => setMobileNavOpen(true)} style={{ border: "none", background: "none", cursor: "pointer", padding: 4, color: C.ink }}>
+            <button className="somip-mobile-toggle" onClick={() => setMobileNavOpen(true)} style={{ border: "none", background: "none", cursor: "pointer", padding: 4, color: "#E9EFF5" }}>
               <Menu size={22} />
             </button>
+            <div className="somip-header-logo" style={{ alignItems: "center", justifyContent: "center", width: 36, height: 36, borderRadius: 6, background: settings.logoUrl ? "#fff" : ACCENT, flexShrink: 0 }}>
+              {settings.logoUrl ? <img src={settings.logoUrl} alt="Logo SOMIP" style={{ width: 32, height: 32, objectFit: "contain" }} /> : <Fuel size={19} color={ACCENT_INK} />}
+            </div>
             <div>
-              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>{viewTitle}</h1>
+              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: "#E9EFF5" }}>{viewTitle}</h1>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <SyncIndicator status={syncStatus} lastSync={lastSync} />
                 {isOfflineStart && (
                   <button type="button" onClick={() => setShowOfflineDetail((v) => !v)} data-testid="badge-offline" title="Touche pour voir la cause"
-                    style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.danger, background: "#FDEBEB", padding: "2px 8px", borderRadius: 12, border: "none", cursor: "pointer", fontFamily: "inherit" }}>
+                    style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.danger, background: "rgba(224,82,79,0.18)", padding: "2px 8px", borderRadius: 12, border: "none", cursor: "pointer", fontFamily: "inherit" }}>
                     <CloudOff size={11} /> Hors-connexion — données en cache <span style={{ fontWeight: 400 }}>{showOfflineDetail ? "▲" : "▼ cause"}</span>
                   </button>
                 )}
                 {isOfflineStart && showOfflineDetail && (() => {
                   let diag = null; try { diag = JSON.parse(localStorage.getItem("somip_startup_diag") || "null"); } catch (e) { diag = null; }
                   return (
-                    <div data-testid="offline-detail" style={{ flexBasis: "100%", fontSize: 11.5, lineHeight: 1.45, color: C.muted || "#555", background: "#FDF6F6", border: "1px solid #F2D4D4", borderRadius: 8, padding: "6px 10px" }}>
+                    <div data-testid="offline-detail" style={{ flexBasis: "100%", fontSize: 11.5, lineHeight: 1.45, color: C.muted || "#555", background: "rgba(224,82,79,0.10)", border: "1px solid #F2D4D4", borderRadius: 8, padding: "6px 10px" }}>
                       <div><b>Cause :</b> {offlineReason || "non déterminée (état antérieur à ce diagnostic)"}.</div>
                       {diag && <div><b>Dernier chargement complet réussi :</b> {(diag.totalMs / 1000).toFixed(1)} s{diag.plusLent ? ` (le plus lent : ${diag.plusLent}, ${diag.plusLentMs} ms)` : ""}, le {new Date(diag.at).toLocaleString("fr-FR")}.</div>}
                       {session?.isOfflineFallback && <div>Nouvelle tentative automatique de connexion toutes les 20 secondes.</div>}
@@ -4202,7 +4231,7 @@ export default function App() {
                   );
                 })()}
                 {offlineQueueCount > 0 && (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.warning, background: "#FFF6E5", padding: "2px 8px", borderRadius: 12 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.warning, background: "rgba(242,176,30,0.18)", padding: "2px 8px", borderRadius: 12 }}>
                     <CloudOff size={11} /> {offlineQueueCount} en attente
                   </span>
                 )}
@@ -4210,40 +4239,46 @@ export default function App() {
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <div style={{ fontSize: 12.5, color: C.sub, textAlign: "right", display: window.innerWidth > 640 ? "block" : "none" }}>
+            <div style={{ fontSize: 12.5, color: "#9DB0C3", textAlign: "right", display: window.innerWidth > 640 ? "block" : "none" }}>
               {new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
             </div>
-            <div style={{ width: 1, height: 30, background: C.border, display: window.innerWidth > 640 ? "block" : "none" }} />
+            <div style={{ width: 1, height: 30, background: "#223A52", display: window.innerWidth > 640 ? "block" : "none" }} />
+            <button
+              type="button" onClick={toggleTheme} data-testid="theme-toggle"
+              title={theme === "light" ? "Passer en mode sombre" : "Passer en mode clair"} aria-label="Basculer entre mode clair et mode sombre"
+              style={{ width: 36, height: 36, borderRadius: 6, border: "1px solid #223A52", background: "#112033", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: ACCENT }}
+            >
+              {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
+            </button>
             {!perms.isTotalEnergiesOnly && (
               <button
                 onClick={() => setView(isSiteRestricted ? "accueil" : "dashboard")}
                 title="Alertes"
-                style={{ position: "relative", width: 36, height: 36, borderRadius: 10, border: `1px solid ${C.border}`, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: C.sub, transition: "background .15s ease, color .15s ease" }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = C.bg; e.currentTarget.style.color = C.orange; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = "#fff"; e.currentTarget.style.color = C.sub; }}
+                style={{ position: "relative", width: 36, height: 36, borderRadius: 6, border: "1px solid #223A52", background: "#112033", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#9DB0C3" }}
               >
                 <AlertTriangle size={16} />
               </button>
             )}
             <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-              <div style={{ width: 34, height: 34, borderRadius: "50%", background: `linear-gradient(135deg, ${C.blue}, ${C.blueDark})`, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, flexShrink: 0 }}>
+              <div style={{ width: 34, height: 34, borderRadius: "50%", background: ACCENT, color: ACCENT_INK, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 13, flexShrink: 0 }}>
                 {currentUserName.trim().slice(0, 1).toUpperCase()}
               </div>
               <div style={{ fontSize: 12, textAlign: "left" }}>
-                <div style={{ fontWeight: 700, color: C.ink }}>{currentUserName}</div>
+                <div style={{ fontWeight: 700, color: "#E9EFF5" }}>{currentUserName}</div>
                 <Badge color={isAdmin ? C.orange : C.blue}>{isAdmin ? "Administrateur" : ROLE_LABELS[currentRole]}</Badge>
               </div>
             </div>
           </div>
         </header>
+        <div className="somip-hatch somip-no-print" />
 
         {notice && (
           <div className="somip-no-print" style={{
             display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
             padding: "10px 20px", fontSize: 13, fontWeight: 600,
-            background: noticeType === "error" ? "#FCEAEA" : "#E9F7EF",
+            background: noticeType === "error" ? "rgba(224,82,79,0.16)" : "rgba(52,194,122,0.16)",
             color: noticeType === "error" ? C.danger : C.success,
-            borderBottom: `1px solid ${noticeType === "error" ? "#F3C6C6" : "#C9EBD7"}`,
+            borderBottom: `1px solid ${noticeType === "error" ? "rgba(224,82,79,0.4)" : "rgba(52,194,122,0.4)"}`,
           }}>
             <span>{notice}</span>
             <button onClick={() => setNotice(null)} style={{ border: "none", background: "none", cursor: "pointer", color: "inherit", flexShrink: 0 }}>
@@ -4304,12 +4339,11 @@ function SitesHero({ sites, movements, inventaires, canManage, onOpenSite }) {
     return () => clearInterval(t);
   }, [withPhoto.length, reducedMotion]);
 
-  const wrap = { position: "relative", borderRadius: 16, overflow: "hidden", marginBottom: 20, boxShadow: C.cardShadow };
+  const wrap = { position: "relative", borderRadius: 8, overflow: "hidden", marginBottom: 20, border: `1px solid ${C.border}` };
 
   if (withPhoto.length === 0) {
     return (
-      <div className="somip-no-print" style={{ ...wrap, padding: "26px 28px", background: `linear-gradient(120deg, ${C.navy}, ${C.blue})`, color: "#fff" }}>
-        <div style={{ position: "absolute", top: -50, right: -30, width: 200, height: 200, borderRadius: "50%", background: "rgba(255,255,255,0.07)" }} />
+      <div className="somip-no-print" style={{ ...wrap, padding: "22px 24px", background: C.card, borderLeft: `4px solid ${ACCENT}`, color: C.ink }}>
         <div style={{ position: "relative" }}>
           <div style={{ fontSize: 22, fontWeight: 800 }}>Gestion de Stock SOMIP</div>
           <div style={{ fontSize: 13.5, opacity: 0.85, marginTop: 4 }}>La technologie des fluides.</div>
@@ -4687,7 +4721,7 @@ function SiteDashboardView({ sites, movements, inventaires, stockOf, truckAssign
                   <stop offset="100%" stopColor={C.blue} stopOpacity={0.02} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 10.5, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} interval={4} />
               <YAxis tick={{ fontSize: 10.5, fill: C.sub }} axisLine={false} tickLine={false} domain={[0, Math.max(site.capacity || 0, ...d.trend.map((t) => t.stock), 1)]} tickFormatter={(v) => fmt(v)} />
               <Tooltip formatter={(v) => [`${fmt(v)} L`, "Stock"]} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -4744,7 +4778,7 @@ function SiteDashboardView({ sites, movements, inventaires, stockOf, truckAssign
               <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Stock en fin de journée — {isLive ? "30 jours" : `30 jours jusqu'au ${viewDate}`} (station + camions)</div>
               <ResponsiveContainer width="100%" height={230}>
                 <AreaChart data={st.trend} margin={{ top: 6, right: 10, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 10.5, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} interval={4} />
                   <YAxis tick={{ fontSize: 10.5, fill: C.sub }} axisLine={false} tickLine={false} tickFormatter={(v) => fmt(v)} />
                   <Tooltip formatter={(v, name) => [`${fmt(v)} L`, name]} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -4966,7 +5000,7 @@ function LubricantsDashboardView({ sites, movements, inventaires, productStocks,
                   <stop offset="100%" stopColor={C.orange} stopOpacity={0.02} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 10.5, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} interval={4} />
               <YAxis tick={{ fontSize: 10.5, fill: C.sub }} axisLine={false} tickLine={false} domain={[0, Math.max(sel.cap || 0, ...detail.trend.map((t) => t.stock), 1)]} tickFormatter={(v) => fmt(v)} />
               <Tooltip formatter={(v) => [`${fmt(v)} L (≈ ${fmt(v * sel.p.densite)} kg)`, "Stock"]} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -5380,7 +5414,7 @@ function Dashboard({ sites, movements, inventaires, stockOf, purgeDemoMovements,
           <h3 style={{ margin: "0 0 14px", fontSize: 14, display: "flex", alignItems: "center", gap: 8 }}><TrendingUp size={15} color={C.blue} />{isLive ? "Stock actuel par site (L)" : `Stock au ${viewDate} par site (L)`}</h3>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={rows} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => [`${fmt(v)} L`, "Stock actuel"]} labelFormatter={(l, p) => (p && p[0] ? p[0].payload.name : l)} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -6271,12 +6305,12 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
           )}
 
           {existingInv && canManage && (
-            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "#FCEAEA", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
+            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "rgba(224,82,79,0.16)", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
               Cette journée est déjà enregistrée pour ce site/produit (Stock fin : {fmt(existingInv.stockPhysique)} L). Pour éviter un doublon, l'enregistrement est bloqué. Si tu dois corriger cette journée, supprime d'abord la ligne "Stock fin" dans le tableau à droite, puis ressaisis.
             </div>
           )}
           {existingInv && !canManage && (
-            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "#FCEAEA", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
+            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "rgba(224,82,79,0.16)", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
               Cette journée est déjà enregistrée pour ce site/produit (Stock fin : {fmt(existingInv.stockPhysique)} L). Pour éviter un doublon, l'enregistrement est bloqué — demande au Superviseur de corriger si besoin.
             </div>
           )}
@@ -8693,7 +8727,7 @@ function DailyReport({ sites, movements, inventaires }) {
         <div style={{ marginTop: 20, height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows.map((r) => ({ code: r.site.code, Réceptions: r.receptions, "Retours": r.retours, Sorties: r.sorties }))} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => `${fmt(v)} L`} contentStyle={{ fontSize: 12, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -8761,7 +8795,7 @@ function DecadeReport({ sites, movements, inventaires }) {
         <div style={{ marginTop: 20, height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows.map((r) => ({ code: r.site.code, Réceptions: r.receptions, Retours: r.retours, Sorties: r.sorties }))} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => `${fmt(v)} L`} contentStyle={{ fontSize: 12, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -8834,7 +8868,7 @@ function MonthlyReport({ sites, movements, inventaires, settings }) {
         <div style={{ marginTop: 20, height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows.map((r) => ({ code: r.site.code, freinte: r.tauxMoyen || 0 }))} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => `${Number(v).toFixed(2)} ‰`} contentStyle={{ fontSize: 12, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -10572,4 +10606,3 @@ function HistoryView({ audit }) {
     </div>
   );
 }
-
