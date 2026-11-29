@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import {
   LayoutDashboard, Factory, ArrowDownCircle, ArrowUpCircle, ClipboardList,
   Truck, AlertTriangle, Plus, X, Trash2, Pencil, Fuel, RotateCcw, Check,
   Users, History, Loader2, CheckCircle2, AlertCircle, CloudOff, Thermometer,
   FileBarChart, Download, Printer, TrendingDown, TrendingUp, LogOut, Lock, Mail, Menu, ImagePlus, Palette,
-  ChevronsLeft, ChevronsRight, Eye, EyeOff, Clock, Calculator, ArrowRightLeft,
+  ChevronsLeft, ChevronsRight, Eye, EyeOff, Clock, Calculator, ArrowRightLeft, Sun, Moon,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
@@ -21,30 +22,42 @@ import { VCF_MIN_DENSITY, VCF_MAX_DENSITY, GESTOCK_VCF_DENS_MIN, GESTOCK_VCF_DEN
 /* ------------------------------------------------------------------ */
 /* Design tokens                                                       */
 /* ------------------------------------------------------------------ */
-const C = {
-  blue: "#0071BD",
-  blueDark: "#00588F",
-  navy: "#0A1F33",
-  navyLight: "#12304C",
-  orange: "#F16B16",
-  ink: "#16212D",
-  sub: "#5B6B7A",
-  bg: "#F3F5F8",
-  bgAlt: "#EDF1F5",
-  border: "#E4E8EC",
-  borderLight: "#EEF1F4",
-  success: "#1E8A5F",
-  danger: "#C63C3C",
-  warning: "#D98B12",
-  cardShadow: "0 1px 2px rgba(16,30,45,0.04), 0 4px 16px rgba(16,30,45,0.05)",
-  cardShadowHover: "0 2px 6px rgba(16,30,45,0.06), 0 10px 28px rgba(16,30,45,0.09)",
+// Palette « FUELTRACK » : fond bleu nuit, cartes sombres à bordure fine, un seul accent ambre.
+// C est un objet muté volontairement (applyMode ci-dessous) : chaque usage existant de C.xxx dans
+// tout le fichier suit automatiquement le mode clair / sombre choisi.
+const PALETTES = {
+  dark: {
+    bg: "#0A1522", bgAlt: "#0E1B2B", card: "#112033", card2: "#16293F", inputBg: "#0D1A2A",
+    border: "#223A52", borderLight: "#1A2E44", ink: "#E9EFF5", sub: "#9DB0C3",
+    blue: "#F2B01E", blueDark: "#D99A0C", orange: "#F0803C", onAccent: "#111827",
+    navy: "#07111D", navyLight: "#0B1A2A",
+    success: "#34C27A", danger: "#EF5350", warning: "#F2B01E",
+    cardShadow: "none", cardShadowHover: "none",
+  },
+  light: {
+    bg: "#EEF1F5", bgAlt: "#E6EBF0", card: "#FFFFFF", card2: "#F4F6F9", inputBg: "#FFFFFF",
+    border: "#C9D3DE", borderLight: "#E4EAF0", ink: "#0F1D2B", sub: "#4B5E73",
+    blue: "#8F5F00", blueDark: "#744C00", orange: "#C2500A", onAccent: "#FFFFFF",
+    navy: "#0A1F33", navyLight: "#12304C",
+    success: "#1A7F55", danger: "#C0362C", warning: "#A86A00",
+    cardShadow: "0 1px 2px rgba(16,30,45,0.05)", cardShadowHover: "0 2px 8px rgba(16,30,45,0.08)",
+  },
 };
+// Couleurs fixes de l'accent (boutons, onglet actif) — identiques dans les deux modes.
+const ACCENT = "#F2B01E";
+const ACCENT_DARK = "#D99A0C";
+const ACCENT_INK = "#111827";
+const C = { ...PALETTES.dark };
+function applyMode(mode) { Object.assign(C, PALETTES[mode === "light" ? "light" : "dark"]); }
+// Couleurs de marque réglables (Réglages) : utilisées uniquement par les exports PDF / PowerPoint,
+// qui gardent leur apparence d'origine quel que soit le mode de l'écran.
+const C_BRAND = { blue: "#0071BD", orange: "#F16B16" };
 // Applique les 2 couleurs principales personnalisées (Superviseur, page Réglages) à toute
 // l'application — C est un objet muté volontairement, pas remplacé, pour que chaque usage
 // existant de C.blue/C.orange dans tout le fichier reflète automatiquement le nouveau thème.
 function applyTheme(primary, accent) {
-  if (primary && /^#[0-9A-Fa-f]{6}$/.test(primary)) C.blue = primary;
-  if (accent && /^#[0-9A-Fa-f]{6}$/.test(accent)) C.orange = accent;
+  if (primary && /^#[0-9A-Fa-f]{6}$/.test(primary)) C_BRAND.blue = primary;
+  if (accent && /^#[0-9A-Fa-f]{6}$/.test(accent)) C_BRAND.orange = accent;
 }
 // Logo personnalisé (Superviseur, page Réglages) — lu directement par ReportHeader et les
 // exports PDF/PowerPoint, sans avoir à faire transiter les réglages dans tous les rapports.
@@ -112,13 +125,14 @@ const rowToSettings = (r) => r ? {
 } : SETTINGS_SEED;
 
 const TYPE_META = {
-  reception: { label: "Réception", color: C.success, sign: "+" },
-  sortie: { label: "Vente", color: C.ink, sign: "" },
-  sortie_camion: { label: "Sortie vers camion laitier", color: C.orange, sign: "−" },
-  retour_camion: { label: "Retour camion (cuve)", color: C.success, sign: "+" },
-  retour_cuve_camion: { label: "Retour cuve (camion)", color: C.danger, sign: "−" },
-  ajustement: { label: "Ajustement d'inventaire", color: C.blue, sign: "±" },
-  transfert: { label: "Transfert entre sites", color: C.blue, sign: "±" },
+  reception: { label: "Réception", get color() { return C.success; }, sign: "+" },
+  sortie: { label: "Vente", get color() { return C.ink; }, sign: "" },
+  sortie_camion: { label: "Sortie vers camion laitier", get color() { return C.orange; }, sign: "−" },
+  retour_camion: { label: "Retour camion (cuve)", get color() { return C.success; }, sign: "+" },
+  retour_cuve_camion: { label: "Retour cuve (camion)", get color() { return C.danger; }, sign: "−" },
+  ajustement: { label: "Ajustement d'inventaire", get color() { return C.blue; }, sign: "±" },
+  transfert: { label: "Transfert entre sites", get color() { return C.blue; }, sign: "±" },
+  transfert_camion: { label: "Transfert entre camions", get color() { return C.blue; }, sign: "±" },
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -238,15 +252,15 @@ function classifyEcart(ecartL, theorique, objectif) {
 }
 
 const NATURE_META = {
-  perte: { label: "Perte", color: C.danger },
-  gain: { label: "Gain", color: C.success },
-  neutre: { label: "Aucun écart", color: C.sub },
+  perte: { label: "Perte", get color() { return C.danger; } },
+  gain: { label: "Gain", get color() { return C.success; } },
+  neutre: { label: "Aucun écart", get color() { return C.sub; } },
 };
 
 const CONFORMITE_META = {
-  conforme: { label: "Conforme à l'objectif", color: C.success },
-  non_conforme: { label: "Hors objectif (freinte)", color: C.danger },
-  a_verifier: { label: "Excédent à vérifier", color: C.warning },
+  conforme: { label: "Conforme à l'objectif", get color() { return C.success; } },
+  non_conforme: { label: "Hors objectif (freinte)", get color() { return C.danger; } },
+  a_verifier: { label: "Excédent à vérifier", get color() { return C.warning; } },
 };
 
 // Conversion à 15 °C : voir vcf15.js (partagé avec le module Bilans matières).
@@ -294,7 +308,7 @@ const aMesureSite = (m) => nombreSaisi(m.temperatureSite) && nombreSaisi(m.densi
 // Réception de gasoil avec un N° de bon de livraison mais sans mesure site (anciennes saisies) : valable, simplement signalée.
 const receptionSansMesureSite = (m) => m.type === "reception" && (m.product || "gasoil") === "gasoil" && String(m.ref || "").trim() !== "" && !aMesureSite(m);
 function PastilleMesureManquante() {
-  return <span title="Température et densité prélevées sur site non saisies pour ce bon : la réception reste valable, à compléter." style={{ display: "inline-block", background: "#FDEBD3", color: "#B45309", borderRadius: 10, padding: "1px 8px", fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}>mesure site manquante</span>;
+  return <span title="Température et densité prélevées sur site non saisies pour ce bon : la réception reste valable, à compléter." style={{ display: "inline-block", background: "rgba(242,176,30,0.2)", color: "#B45309", borderRadius: 10, padding: "1px 8px", fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}>mesure site manquante</span>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -380,6 +394,8 @@ function pickLatestInv(list) {
 function sumQty(list, types) {
   return list.filter((m) => types.includes(m.type)).reduce((a, m) => a + m.quantity, 0);
 }
+// Somme des variations de stock (delta, signées) de certains types — ex. transfert entre camions laitiers (−envoyé / +reçu).
+function sumDelta(list, types) { return list.filter((m) => types.includes(m.type)).reduce((a, m) => a + (Number(m.delta) || 0), 0); }
 function pad2(n) { return String(n).padStart(2, "0"); }
 // Gain/Perte cumulé du mois (gasoil, à l'ambiance) d'UN site fixe OU d'UN camion laitier, du 1er du mois de `viewDate` jusqu'à `viewDate`.
 // UNE SEULE fonction, utilisée par le Tableau de bord général (total réseau) ET par le Tableau de bord par site : les deux ne peuvent plus différer.
@@ -397,9 +413,25 @@ function gainPerteMois(site, movements, inventaires, viewDate, startDate) {
     const ventes = sumQty(dayMovs, ["sortie"]); // camion : flux brut du compteur (retour cuve inclus, cf. théorique)
     const chargementLaitiers = site.isMobile ? 0 : sumQty(dayMovs, ["sortie_camion"]);
     const retourCamions = site.isMobile ? 0 : sumQty(dayMovs, ["retour_camion"]);
-    const theorique = stockDebut + reception + retourCamions - ventes - chargementLaitiers;
+    const theorique = stockDebut + reception + retourCamions - ventes - chargementLaitiers + sumDelta(dayMovs, ["transfert_camion"]);
     const inv = pickLatestInv(inventaires.filter((i) => i.siteId === site.id && (i.product || "gasoil") === "gasoil" && i.date === d));
     if (inv) { ecartCumule += inv.stockPhysique - theorique; daysWithJauge++; }
+    cur.setDate(cur.getDate() + 1);
+  }
+  return { ecartCumule, daysWithJauge };
+}
+// Même calcul que gainPerteMois, mais à 15°C (volumes corrigés des réceptions, jauges à 15°C) — jours sans jauge à 15°C ignorés.
+function gainPerteMois15(site, movements, inventaires, viewDate) {
+  const month = viewDate.slice(0, 7);
+  let ecartCumule = 0, daysWithJauge = 0;
+  let cur = new Date(`${month}-01`);
+  const end = new Date(viewDate);
+  while (cur <= end) {
+    const d = `${cur.getFullYear()}-${pad2(cur.getMonth() + 1)}-${pad2(cur.getDate())}`;
+    const dayMovs = movements.filter((m) => m.siteId === site.id && (m.product || "gasoil") === "gasoil" && m.date === d);
+    const theorique = stockBeforeDate15(site, movements, d, inventaires) + sumQty15(dayMovs, ["reception"]) + sumQty15(dayMovs, ["retour_camion"]) - sumQty15(dayMovs, ["sortie"]) - sumQty15(dayMovs, ["sortie_camion"]);
+    const inv = pickLatestInv(inventaires.filter((i) => i.siteId === site.id && (i.product || "gasoil") === "gasoil" && i.date === d && i.stockPhysique15 !== undefined));
+    if (inv) { ecartCumule += inv.stockPhysique15 - theorique; daysWithJauge++; }
     cur.setDate(cur.getDate() + 1);
   }
   return { ecartCumule, daysWithJauge };
@@ -447,7 +479,7 @@ async function exportToPdf({ filename, title, period, columns, rows, totalsRow, 
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const [pR, pG, pB] = hexToRgb(C.blue), [aR, aG, aB] = hexToRgb(C.orange);
+  const [pR, pG, pB] = hexToRgb(C_BRAND.blue), [aR, aG, aB] = hexToRgb(C_BRAND.orange);
   const marginX = 32;
 
   // Bandeau bicolore SOMIP.
@@ -843,7 +875,7 @@ async function exportInventairesRapidePdf({ rows, startDate, endDate, filename }
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 40;
-  const [pR, pG, pB] = hexToRgb(C.blue);
+  const [pR, pG, pB] = hexToRgb(C_BRAND.blue);
 
   doc.setFillColor(pR, pG, pB);
   doc.rect(0, 0, pageWidth, 7, "F");
@@ -937,11 +969,11 @@ function InventaireRapidePrintPanel({ sites, inventaires }) {
   );
 }
 
-async function exportInventaireOfficielToPdf(inv, site, productStocks) {
+async function exportInventaireOfficielToPdf(inv, site, productStocks, extra) {
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const [pR, pG, pB] = hexToRgb(C.blue), [aR, aG, aB] = hexToRgb(C.orange);
+  const [pR, pG, pB] = hexToRgb(C_BRAND.blue), [aR, aG, aB] = hexToRgb(C_BRAND.orange);
   const marginX = 40;
   const fullWidth = pageWidth - marginX * 2;
 
@@ -1010,7 +1042,19 @@ async function exportInventaireOfficielToPdf(inv, site, productStocks) {
     doc.text(value2 || "—", marginX + colW, y + 15);
     y += 34;
   };
-  infoRow("Inventoriste", inv.inventoriste, "Opérateur", inv.operateur);
+  if (extra && extra.inventoristes && extra.inventoristes.length) {
+    // Un nom par ligne, l'un sous l'autre (jamais côte à côte, sans « et »).
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(110, 120, 130);
+    doc.text(extra.inventoristes.length > 1 ? "INVENTORISTES" : "INVENTORISTE", marginX, y);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11.5);
+    doc.setTextColor(20, 30, 40);
+    extra.inventoristes.forEach((nom, k) => doc.text(nom, marginX, y + 15 + k * 15));
+    y += 34 + (extra.inventoristes.length - 1) * 15;
+  } else if (extra && extra.sansOperateur) infoRow("Inventoriste", inv.inventoriste, "", "");
+  else infoRow("Inventoriste", inv.inventoriste, "Opérateur", inv.operateur);
   doc.setDrawColor(226, 230, 234);
   doc.line(marginX, y - 14, pageWidth - marginX, y - 14);
   y += 6;
@@ -1026,6 +1070,7 @@ async function exportInventaireOfficielToPdf(inv, site, productStocks) {
   };
 
   // Tableau 1 — Cuves : hauteur, densité, température, présence d'eau, volumes ambiant et 15°C.
+  if ((inv.cuves || []).length > 0) {
   drawBanner("CUVES — RELEVÉ DÉTAILLÉ");
   autoTable(doc, {
     startY: y,
@@ -1054,6 +1099,7 @@ async function exportInventaireOfficielToPdf(inv, site, productStocks) {
     },
   });
   y = doc.lastAutoTable.finalY + 20;
+  }
 
   // Tableau 2 — Index, indépendant des cuves (les compteurs de vente habituels du site).
   if (inv.indexCompteurs && inv.indexCompteurs.length > 0) {
@@ -1093,23 +1139,50 @@ async function exportInventaireOfficielToPdf(inv, site, productStocks) {
     y = doc.lastAutoTable.finalY + 20;
   }
 
+  // Sections supplémentaires (situation issue de l'application : journée, cumul du mois, laitiers rattachés...).
+  if (extra && extra.sections) {
+    for (const sec of extra.sections) {
+      if (y > pageHeight - 190) { doc.addPage(); y = 50; }
+      drawBanner(sec.heading);
+      autoTable(doc, {
+        startY: y,
+        head: [sec.columns],
+        body: sec.rows,
+        foot: sec.totalsRow ? [sec.totalsRow] : undefined,
+        theme: "grid",
+        headStyles: { fillColor: [pR, pG, pB], textColor: 255, fontStyle: "bold", fontSize: 10, cellPadding: 7 },
+        footStyles: { fillColor: [246, 248, 249], textColor: [20, 30, 40], fontStyle: "bold", fontSize: 10, cellPadding: 7, lineWidth: { top: 1.2 }, lineColor: [aR, aG, aB] },
+        bodyStyles: { fontSize: 10, cellPadding: 6, textColor: [40, 48, 56] },
+        alternateRowStyles: { fillColor: [249, 250, 251] },
+        styles: { font: "helvetica", lineColor: [226, 230, 234], lineWidth: 0.5, halign: "right" },
+        columnStyles: { 0: { halign: "left", fontStyle: "bold" } },
+        margin: { left: marginX, right: marginX },
+      });
+      y = doc.lastAutoTable.finalY + 20;
+    }
+  }
+  if (y > pageHeight - 90) { doc.addPage(); y = 50; }
+
   // Totaux : stock ambiant et à 15°C, côte à côte.
   const halfW = (fullWidth - 16) / 2;
   const boxH = 46;
   doc.setFillColor(246, 248, 249);
-  doc.roundedRect(marginX, y, halfW, boxH, 4, 4, "F");
-  doc.roundedRect(marginX + halfW + 16, y, halfW, boxH, 4, 4, "F");
+  const ambOnly = !!(extra && extra.ambiantSeul);
+  doc.roundedRect(marginX, y, ambOnly ? fullWidth : halfW, boxH, 4, 4, "F");
+  if (!ambOnly) doc.roundedRect(marginX + halfW + 16, y, halfW, boxH, 4, 4, "F");
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(110, 120, 130);
-  doc.text("STOCK TOTAL — BASE AMBIANTE", marginX + 12, y + 17);
-  doc.text("STOCK TOTAL — BASE 15°C", marginX + halfW + 28, y + 17);
+  doc.text(extra && extra.totalAmbiant !== undefined ? "STOCK TOTAL — SITE + LAITIERS (AMBIANT)" : "STOCK TOTAL — BASE AMBIANTE", marginX + 12, y + 17);
+  if (!ambOnly) doc.text(extra && extra.totalAmbiant !== undefined ? "STOCK SITE SEUL — BASE 15°C" : "STOCK TOTAL — BASE 15°C", marginX + halfW + 28, y + 17);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(15);
   doc.setTextColor(pR, pG, pB);
-  doc.text(`${fmt(inv.stockAmbiant)} L`, marginX + 12, y + 36);
-  doc.setTextColor(inv.stock15 !== undefined ? aR : 170, inv.stock15 !== undefined ? aG : 175, inv.stock15 !== undefined ? aB : 180);
-  doc.text(inv.stock15 !== undefined ? `${fmt(inv.stock15)} L` : "Non calculé", marginX + halfW + 28, y + 36);
+  doc.text(`${fmt(extra && extra.totalAmbiant !== undefined ? extra.totalAmbiant : inv.stockAmbiant)} L`, marginX + 12, y + 36);
+  if (!ambOnly) {
+    doc.setTextColor(inv.stock15 !== undefined ? aR : 170, inv.stock15 !== undefined ? aG : 175, inv.stock15 !== undefined ? aB : 180);
+    doc.text(inv.stock15 !== undefined ? `${fmt(inv.stock15)} L` : "Non calculé", marginX + halfW + 28, y + 36);
+  }
   y += boxH + 24;
 
   if (inv.commentaire) {
@@ -1124,7 +1197,8 @@ async function exportInventaireOfficielToPdf(inv, site, productStocks) {
   // Cases de signature, en bas de page (fixe, pas juste après le contenu, pour un rendu
   // toujours propre même si le tableau des cuves est court ou long). Si une signature
   // numérique a déjà été apposée, son image remplace la case vide.
-  const sigY = Math.max(y + 20, pageHeight - 150);
+  let sigY = Math.max(y + 20, pageHeight - 150);
+  if (sigY + 100 > pageHeight - 10) { doc.addPage(); sigY = 60; }
   const sigW = (fullWidth - 16) / 2;
   const sigSlots = inventaireSignatureSlots(inv);
   for (let i = 0; i < sigSlots.length; i++) {
@@ -1214,7 +1288,7 @@ async function exportInventaireOfficielLubCombinedPdf(records, site, productStoc
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const [pR, pG, pB] = LUB_PDF_BLUE, [aR, aG, aB] = hexToRgb(C.orange);
+  const [pR, pG, pB] = LUB_PDF_BLUE, [aR, aG, aB] = hexToRgb(C_BRAND.orange);
   const marginX = 40;
   const fullWidth = pageWidth - marginX * 2;
   const ref = records[0];
@@ -2506,7 +2580,7 @@ function SyncIndicator({ status, lastSync }) {
 /* ------------------------------------------------------------------ */
 /* Écran de connexion / inscription                                     */
 /* ------------------------------------------------------------------ */
-function AuthScreen() {
+function AuthScreen({ mode = "dark", onToggleTheme }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -2561,23 +2635,26 @@ function AuthScreen() {
   // Styles entièrement autonomes : tout est écrit ici, sans dépendre d'aucune classe globale de
   // l'application (celle-ci ne charge son style commun qu'une fois connecté, jamais avant).
   const SYS_FONT = "-apple-system, 'Segoe UI', Arial, Helvetica, sans-serif";
-  const RED = "#E0352B";
-  const RED_HOVER = "#C62A21";
+  const RED = ACCENT;
+  const RED_HOVER = ACCENT_DARK;
+  const T = mode === "light"
+    ? { page: "#EEF1F5", card: "#FFFFFF", field: "#F4F6F9", line: "#C9D3DE", ink: "#0F1D2B", sub: "#4B5E73", link: "#8F5F00", err: "#C0362C", ok: "#1A7F55" }
+    : { page: "#0A1522", card: "#112033", field: "#0D1A2A", line: "#223A52", ink: "#E9EFF5", sub: "#9DB0C3", link: "#F2B01E", err: "#FF8A80", ok: "#6FD3A0" };
   const inputWrap = { position: "relative", marginBottom: 14 };
-  const inputIcon = { position: "absolute", left: 16, top: "50%", transform: "translateY(-50%)", color: "#A7AFB9", pointerEvents: "none" };
+  const inputIcon = { position: "absolute", left: 16, top: "50%", transform: "translateY(-50%)", color: T.sub, pointerEvents: "none" };
   const inputBase = {
     width: "100%", height: 52, boxSizing: "border-box", padding: "0 16px 0 46px", fontSize: 15,
-    fontFamily: SYS_FONT, color: "#1A2330", background: "#F7F8FA", borderRadius: 14,
-    border: "1.5px solid transparent", outline: "none", transition: "border-color .15s ease, background .15s ease",
+    fontFamily: SYS_FONT, color: T.ink, background: T.field, borderRadius: 6,
+    border: `1.5px solid ${T.line}`, outline: "none", transition: "border-color .15s ease, background .15s ease",
   };
-  const inputFocus = { borderColor: RED, background: "#fff", boxShadow: `0 0 0 3px ${RED}1A` };
+  const inputFocus = { borderColor: RED, background: T.card, boxShadow: `0 0 0 3px ${RED}33` };
 
   return (
-    <div className="somip-auth-root" style={{ minHeight: "100%", width: "100%", fontFamily: SYS_FONT, display: "flex", background: "#F4F5F7" }}>
+    <div className="somip-auth-root" style={{ minHeight: "100%", width: "100%", fontFamily: SYS_FONT, display: "flex", background: T.page, position: "relative" }}>
       <style>{`
         @keyframes somipAuthSpin { to { transform: rotate(360deg); } }
         .somip-auth-left { flex: 1 1 480px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px 24px; }
-        .somip-auth-right { flex: 1 1 52%; position: relative; overflow: hidden; margin: 18px 18px 18px 0; border-radius: 24px; }
+        .somip-auth-right { flex: 1 1 52%; position: relative; overflow: hidden; margin: 18px 18px 18px 0; border-radius: 8px; }
         .somip-auth-mobile-tagline { display: none; }
         @media (max-width: 860px) {
           .somip-auth-right { display: none !important; }
@@ -2585,22 +2662,29 @@ function AuthScreen() {
         }
       `}</style>
 
+      {onToggleTheme && (
+        <button type="button" onClick={onToggleTheme} data-testid="theme-toggle-login" title={mode === "light" ? "Passer en mode sombre" : "Passer en mode clair"} aria-label="Basculer entre mode clair et mode sombre"
+          style={{ position: "absolute", top: 14, right: 14, zIndex: 5, width: 38, height: 38, borderRadius: 6, border: `1px solid ${T.line}`, background: T.card, color: T.link, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          {mode === "light" ? <Moon size={17} /> : <Sun size={17} />}
+        </button>
+      )}
       <div className="somip-auth-left">
-        <div style={{ width: "100%", maxWidth: 380, background: "#fff", borderRadius: 24, boxShadow: "0 10px 40px rgba(20,30,45,0.08)", padding: "40px 32px 32px" }}>
+        <div style={{ position: "relative", overflow: "hidden", width: "100%", maxWidth: 380, background: T.card, border: `1px solid ${T.line}`, borderRadius: 8, padding: "46px 32px 32px" }}>
+          <div style={{ position: "absolute", top: 0, left: 0, right: 0, background: "repeating-linear-gradient(135deg, #F2C200 0 10px, #111 10px 20px)", height: 7 }} />
 
           <div style={{ textAlign: "center", marginBottom: 26 }}>
             {logoUrl ? (
-              <img src={logoUrl} alt="Logo SOMIP" style={{ width: "min(170px, 100%)", height: "auto", objectFit: "contain", margin: "0 auto", display: "block" }} />
+              <img src={logoUrl} alt="Logo SOMIP" style={{ width: "min(170px, 100%)", height: "auto", objectFit: "contain", margin: "0 auto", display: "block", background: "#fff", padding: 10, borderRadius: 8, boxSizing: "content-box" }} />
             ) : (
-              <div style={{ width: 72, height: 72, borderRadius: 18, background: RED, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <Fuel size={32} color="#fff" />
+              <div style={{ width: 72, height: 72, borderRadius: 8, background: RED, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Fuel size={32} color={ACCENT_INK} />
               </div>
             )}
-            <div className="somip-auth-mobile-tagline" style={{ fontSize: 12, color: "#8893A1", marginTop: 8 }}>SOMIP SARL — La technologie des fluides</div>
+            <div className="somip-auth-mobile-tagline" style={{ fontSize: 12, color: T.sub, marginTop: 8 }}>SOMIP SARL — La technologie des fluides</div>
           </div>
 
-          <h1 style={{ fontSize: 24, fontWeight: 800, color: "#1A2330", textAlign: "center", margin: "0 0 4px" }}>Bienvenue</h1>
-          <div style={{ fontSize: 13, color: "#8893A1", textAlign: "center", marginBottom: 28 }}>Connectez-vous à SOMIP Stock</div>
+          <h1 style={{ fontSize: 24, fontWeight: 800, color: T.ink, textAlign: "center", margin: "0 0 4px" }}>Bienvenue</h1>
+          <div style={{ fontSize: 13, color: T.sub, textAlign: "center", marginBottom: 28 }}>Connectez-vous à SOMIP Stock</div>
 
           <div style={inputWrap}>
             <Mail size={17} style={inputIcon} />
@@ -2623,62 +2707,62 @@ function AuthScreen() {
             <button
               type="button" onClick={() => setShowPassword((v) => !v)}
               title={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-              style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", width: 34, height: 34, border: "none", background: "transparent", cursor: "pointer", color: "#8893A1", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 8 }}
+              style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", width: 34, height: 34, border: "none", background: "transparent", cursor: "pointer", color: T.sub, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 6 }}
             >
               {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
             </button>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "2px 0 22px" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "#5B6B7A", cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.sub, cursor: "pointer" }}>
               <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} style={{ width: 14, height: 14, cursor: "pointer" }} />
               Se souvenir de moi
             </label>
             <button
               type="button" onClick={forgotPassword} disabled={resetBusy}
-              style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 12.5, color: RED, fontWeight: 600, padding: 0 }}
+              style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 12.5, color: T.link, fontWeight: 700, padding: 0 }}
             >
               Mot de passe oublié ?
             </button>
           </div>
 
-          {error && <p style={{ color: "#C0362C", fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{error}</p>}
-          {info && <p style={{ color: "#1E7A45", fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{info}</p>}
+          {error && <p style={{ color: T.err, fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{error}</p>}
+          {info && <p style={{ color: T.ok, fontSize: 12.5, margin: "-10px 0 16px", lineHeight: 1.4 }}>{info}</p>}
 
           <button
             onClick={submit} disabled={busy}
             onMouseEnter={() => setBtnHover(true)} onMouseLeave={() => setBtnHover(false)}
             style={{
-              width: "100%", height: 52, borderRadius: 14, border: "none", cursor: busy ? "default" : "pointer",
-              background: btnHover && !busy ? RED_HOVER : RED, color: "#fff", fontSize: 15.5, fontWeight: 700,
+              width: "100%", height: 52, borderRadius: 6, border: "none", cursor: busy ? "default" : "pointer",
+              background: btnHover && !busy ? RED_HOVER : RED, color: ACCENT_INK, fontSize: 15.5, fontWeight: 800,
               display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
               opacity: busy ? 0.85 : 1, transition: "background .15s ease", fontFamily: SYS_FONT,
-              boxShadow: `0 8px 20px ${RED}40`,
             }}
           >
             {busy ? (
               <svg width="16" height="16" viewBox="0 0 24 24" style={{ animation: "somipAuthSpin .8s linear infinite" }}>
-                <circle cx="12" cy="12" r="9" stroke="rgba(255,255,255,0.35)" strokeWidth="3" fill="none" />
-                <path d="M21 12a9 9 0 0 0-9-9" stroke="#fff" strokeWidth="3" fill="none" strokeLinecap="round" />
+                <circle cx="12" cy="12" r="9" stroke="rgba(17,24,39,0.3)" strokeWidth="3" fill="none" />
+                <path d="M21 12a9 9 0 0 0-9-9" stroke="#111827" strokeWidth="3" fill="none" strokeLinecap="round" />
               </svg>
             ) : null}
             {busy ? "Connexion…" : "Se connecter"}
           </button>
 
-          <p style={{ marginTop: 18, fontSize: 11.5, color: "#B0B8C1", textAlign: "center" }}>
+          <p style={{ marginTop: 18, fontSize: 11.5, color: T.sub, textAlign: "center" }}>
             Besoin d'un accès ? Contacte un Superviseur.
           </p>
         </div>
 
-        <p style={{ marginTop: 22, fontSize: 10.5, color: "#B0B8C1", textAlign: "center" }}>© 2026 SOMIP</p>
+        <p style={{ marginTop: 22, fontSize: 10.5, color: T.sub, textAlign: "center" }}>© 2026 SOMIP</p>
       </div>
 
       <div className="somip-auth-right" style={{
         background: bgUrl
           ? `url(${bgUrl}) center/cover no-repeat`
-          : `linear-gradient(155deg, #E0352B 0%, #0A1F33 100%)`,
+          : `linear-gradient(155deg, #16293F 0%, #07111D 100%)`,
       }}>
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(0deg, rgba(10,16,24,0.82) 0%, rgba(10,16,24,0.15) 45%, rgba(10,16,24,0) 65%)" }} />
+        <div style={{ position: "absolute", top: 0, left: 0, right: 0, background: "repeating-linear-gradient(135deg, #F2C200 0 10px, #111 10px 20px)", height: 7 }} />
         <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "40px 44px" }}>
           <div style={{ fontSize: 24, fontWeight: 800, color: "#fff", lineHeight: 1.3 }}>SOMIP SARL — La technologie des fluides</div>
           <div style={{ fontSize: 14, color: "rgba(255,255,255,0.88)", marginTop: 8 }}>Gestion du stock de gasoil — Zone Sud-Est, Gabon</div>
@@ -2694,6 +2778,20 @@ function AuthScreen() {
 /* ------------------------------------------------------------------ */
 export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
+  // Mode d'affichage (clair / sombre), mémorisé sur cet appareil. À l'impression, on passe
+  // temporairement en clair pour que les pages imprimées restent lisibles sur papier.
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem("somip_theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } });
+  const [printing, setPrinting] = useState(false);
+  const toggleTheme = () => setTheme((t) => { const n = t === "light" ? "dark" : "light"; try { localStorage.setItem("somip_theme", n); } catch (e) { /* stockage indisponible : le choix reste valable pour la session */ } return n; });
+  const mode = printing ? "light" : theme;
+  applyMode(mode);
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
+  }, []);
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [isOfflineStart, setIsOfflineStart] = useState(false);
@@ -3931,7 +4029,7 @@ export default function App() {
     );
   }
 
-  if (!session) return <AuthScreen />;
+  if (!session) return <AuthScreen mode={mode} onToggleTheme={toggleTheme} />;
 
   if (loadError) {
     return (
@@ -3969,36 +4067,35 @@ export default function App() {
         .somip-mono { font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
         .somip-scroll { overflow-y: auto; }
         .somip-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
-        .somip-scroll::-webkit-scrollbar-thumb { background: #C7CED6; border-radius: 4px; }
-        .somip-nav-section { color:#5C7288; font-size:10.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:16px 14px 6px; }
-        .somip-nav-item { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:9px; color:#AEBBC8; cursor:pointer; font-size:13.5px; font-weight:500; transition: background .16s ease, color .16s ease, transform .1s ease; border:none; background:transparent; width:100%; text-align:left; position:relative; }
-        .somip-nav-item:hover { background: rgba(255,255,255,0.08); color:#fff; }
-        .somip-nav-item:active { transform: scale(0.98); }
-        .somip-nav-item.active { background: linear-gradient(90deg, ${C.blue}, ${C.blueDark}); color:#fff; box-shadow: 0 2px 10px rgba(0,113,189,0.35); }
-        .somip-nav-item.active::before { content:''; position:absolute; left:-14px; top:50%; transform:translateY(-50%); width:3px; height:18px; background:${C.orange}; border-radius:0 3px 3px 0; }
-        .somip-btn { display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:9px; font-size:13.5px; font-weight:600; cursor:pointer; border:1px solid transparent; transition:opacity .15s ease, background .15s ease, transform .08s ease, box-shadow .15s ease; }
+        .somip-scroll::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 4px; }
+        .somip-nav-section { color:#6F869C; font-size:10.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; padding:16px 14px 6px; }
+        .somip-nav-item { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:6px; color:#B4C2CF; cursor:pointer; font-size:13.5px; font-weight:600; background:transparent; border:none; width:100%; text-align:left; font-family:inherit; transition: background .12s ease, color .12s ease; position:relative; }
+        .somip-nav-item:hover { background: rgba(255,255,255,0.07); color:#fff; }
+        .somip-nav-item.active { background: ${ACCENT}; color:${ACCENT_INK}; }
+        .somip-nav-item.active::before { display:none; }
+        .somip-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:10px 16px; border-radius:6px; font-size:13.5px; font-weight:700; cursor:pointer; border:1px solid transparent; transition:opacity .12s ease; font-family:inherit; }
         .somip-btn:hover { opacity:0.92; }
-        .somip-btn:active { transform: scale(0.98); }
         .somip-btn:disabled { opacity:0.45; cursor:not-allowed; }
-        .somip-btn-primary { background: linear-gradient(135deg, ${C.blue}, ${C.blueDark}); color:#fff; box-shadow: 0 2px 8px rgba(0,113,189,0.28); }
-        .somip-btn-secondary { background: linear-gradient(135deg, ${C.orange}, #D85A0C); color:#fff; box-shadow: 0 2px 8px rgba(241,107,22,0.28); }
-        .somip-btn-ghost { background:#fff; color:${C.ink}; border-color:${C.border}; }
-        .somip-btn-ghost:hover { background:${C.bg}; opacity:1; }
-        .somip-input, .somip-select, .somip-textarea { width:100%; padding:9px 11px; border-radius:8px; border:1.5px solid ${C.border}; font-size:13.5px; font-family:inherit; color:${C.ink}; background:#fff; transition: border-color .15s ease, box-shadow .15s ease; }
-        .somip-input:focus, .somip-select:focus, .somip-textarea:focus { outline:none; border-color:${C.blue}; box-shadow:0 0 0 3.5px rgba(0,113,189,0.12); }
-        .somip-label { font-size:12px; font-weight:600; color:${C.sub}; margin-bottom:5px; display:block; }
+        .somip-btn-primary { background:${ACCENT}; color:${ACCENT_INK}; }
+        .somip-btn-secondary { background:${C.card2}; color:${C.ink}; border-color:${C.border}; }
+        .somip-btn-ghost { background:${C.card2}; color:${C.ink}; border-color:${C.border}; }
+        .somip-btn-ghost:hover { background:${C.bgAlt}; opacity:1; }
+        .somip-input, .somip-select, .somip-textarea { width:100%; padding:10px 11px; border-radius:6px; border:1.5px solid ${C.border}; font-size:14px; font-family:inherit; color:${C.ink}; background:${C.inputBg}; color-scheme:${C.bg === "#0A1522" ? "dark" : "light"}; }
+        .somip-input::placeholder, .somip-textarea::placeholder { color:${C.sub}; opacity:.7; }
+        .somip-input:focus, .somip-select:focus, .somip-textarea:focus { outline:none; border-color:${ACCENT}; box-shadow:0 0 0 3px rgba(242,176,30,0.22); }
+        .somip-label { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:${C.sub}; margin-bottom:5px; display:block; }
         .somip-table { width:100%; border-collapse:collapse; }
-        .somip-table th { text-align:left; font-size:10.5px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; color:${C.sub}; padding:11px 12px; border-bottom:1.5px solid ${C.border}; white-space:nowrap; background:${C.bgAlt}; }
-        .somip-table th:first-child { border-top-left-radius:10px; }
-        .somip-table th:last-child { border-top-right-radius:10px; }
-        .somip-table td { padding:11px 12px; font-size:13px; border-bottom:1px solid ${C.borderLight}; transition: background .1s ease; }
-        .somip-table tr:hover td { background:#FAFBFD; }
+        .somip-table th { text-align:left; font-size:10.5px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:${C.sub}; padding:11px 12px; border-bottom:1.5px solid ${C.border}; white-space:nowrap; }
+        .somip-table td { padding:11px 12px; font-size:13px; border-bottom:1px solid ${C.borderLight}; }
+        .somip-table tr:hover td { background:${C.card2}; }
         .somip-table tr:last-child td { border-bottom:none; }
-        .somip-panel { background:#fff; border:1px solid ${C.border}; border-radius:14px; box-shadow: ${C.cardShadow}; }
-        .somip-tab { padding:8px 16px; border-radius:20px; font-size:13px; font-weight:600; cursor:pointer; border:1.5px solid ${C.border}; background:#fff; color:${C.sub}; transition: background .15s ease, color .15s ease, border-color .15s ease; }
-        .somip-tab:hover { border-color:${C.blue}; color:${C.blue}; }
-        .somip-tab.active { background:${C.ink}; color:#fff; border-color:${C.ink}; }
-        .somip-fade { animation: somipFade .25s ease; }
+        .somip-panel { background:${C.card}; border:1px solid ${C.border}; border-radius:8px; box-shadow: ${C.cardShadow}; }
+        .somip-tab { padding:8px 16px; border-radius:6px; font-size:13px; font-weight:700; cursor:pointer; border:1.5px solid ${C.border}; background:${C.card}; color:${C.sub}; font-family:inherit; }
+        .somip-tab:hover { border-color:${ACCENT}; color:${C.ink}; }
+        .somip-tab.active { background:${ACCENT}; color:${ACCENT_INK}; border-color:${ACCENT}; }
+        .somip-hatch { height: 7px; flex-shrink: 0; background: repeating-linear-gradient(135deg, #F2C200 0 10px, #111 10px 20px); }
+        .somip-header-logo { display: none; }
+        .somip-fade { animation: none; }
         @keyframes somipFade { from { opacity:0; transform:translateY(4px);} to {opacity:1; transform:none;} }
         @keyframes somipSpin { to { transform: rotate(360deg); } }
 
@@ -4010,11 +4107,8 @@ export default function App() {
         1400-2000px), un dégradé en % s'étire tellement que ses couleurs deviennent invisibles.
         Une taille fixe garantit la même variation de couleur visible quelle que soit la largeur. */
         @keyframes somipBgDrift { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
-        .somip-animated-bg {
-          background-color: ${C.bg};
-          background-image: linear-gradient(115deg, ${C.navy}26 0%, ${C.danger}1F 22%, ${C.orange}29 45%, ${C.navy}1A 68%, ${C.danger}24 100%);
-          background-size: 1400px 1400px;
-        }
+        .somip-animated-bg { background-color: ${C.bg}; background-image: none; }
+        .somip-wave-a, .somip-wave-b, .somip-navy-animated-overlay { display: none !important; }
         @keyframes somipWaveA { from { transform: translateX(0); } to { transform: translateX(-50%); } }
         @keyframes somipWaveB { from { transform: translateX(-50%); } to { transform: translateX(0); } }
         .somip-wave-a { animation: somipWaveA 46s linear infinite; }
@@ -4023,14 +4117,7 @@ export default function App() {
         chaud contraste davantage avec le texte gris pâle du menu et nuit à sa lisibilité à
         certaines phases de l'animation). Fondu doux, jamais de bande nette. */
         @keyframes somipNavyDrift { 0%, 100% { background-position: 0% 0%; } 50% { background-position: 100% 100%; } }
-        .somip-navy-animated-overlay {
-          position: absolute; inset: 0; background-size: 320% 320%;
-          background-image: linear-gradient(115deg, ${C.blue}14 0%, transparent 45%, transparent 55%, ${C.blue}14 100%);
-          pointer-events: none;
-        }
         @media (prefers-reduced-motion: no-preference) {
-          .somip-animated-bg { animation: somipBgDrift 26s ease-in-out infinite; }
-          .somip-navy-animated-overlay { animation: somipNavyDrift 24s ease-in-out infinite; }
         }
         @media (prefers-reduced-motion: reduce) {
           .somip-animated-bg, .somip-wave-a, .somip-wave-b, .somip-navy-animated-overlay { animation: none !important; }
@@ -4042,14 +4129,14 @@ export default function App() {
         .somip-print-only { display: none; }
         .somip-mobile-toggle { display: none; }
         .somip-mobile-backdrop { position: fixed; inset: 0; background: rgba(6,15,25,0.55); backdrop-filter: blur(1px); z-index: 35; }
-        .somip-kpi-card { transition: transform .18s ease, box-shadow .18s ease; }
-        .somip-kpi-card:hover { transform: translateY(-2px); box-shadow: ${C.cardShadowHover}; }
+        .somip-kpi-card { }
         @media (max-width: 860px) {
           .somip-mobile-toggle { display: inline-flex !important; }
           .somip-mobile-toggle-desktop { display: none !important; }
           .somip-sidebar { position: fixed !important; top: 0; left: 0; bottom: 0; width: 226px !important; z-index: 40; transform: translateX(-105%); transition: transform .22s ease; box-shadow: 6px 0 28px rgba(0,0,0,0.28); }
           .somip-sidebar.open { transform: translateX(0); }
           .somip-header { padding: 12px 14px !important; }
+          .somip-header-logo { display: flex !important; }
           .somip-scroll { padding: 14px !important; }
         }
         @media print {
@@ -4068,15 +4155,15 @@ export default function App() {
         <div className="somip-navy-animated-overlay" style={{ opacity: 0.5 }} />
         <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 22px", overflow: "hidden" }}>
           {settings.logoUrl ? (
-            <img src={settings.logoUrl} alt="Logo" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover", flexShrink: 0 }} />
+            <img src={settings.logoUrl} alt="Logo SOMIP" style={{ width: 40, height: 40, borderRadius: 6, objectFit: "contain", background: "#fff", padding: 3, flexShrink: 0 }} />
           ) : (
-            <div style={{ width: 32, height: 32, borderRadius: 8, background: `linear-gradient(135deg, ${C.blue}, ${C.blueDark})`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Fuel size={17} color="#fff" />
+            <div style={{ width: 40, height: 40, borderRadius: 6, background: ACCENT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              <Fuel size={20} color={ACCENT_INK} />
             </div>
           )}
           {!sidebarCollapsed && (
             <div style={{ whiteSpace: "nowrap" }}>
-              <div style={{ color: "#fff", fontWeight: 800, fontSize: 14.5, letterSpacing: 0.2 }}>SOMIP</div>
+              <div style={{ color: "#fff", fontWeight: 800, fontSize: 16, letterSpacing: 0.4 }}>SOMIP</div>
               <div style={{ color: "#8CA0B4", fontSize: 10, fontWeight: 500 }}>La technologie des fluides</div>
             </div>
           )}
@@ -4115,25 +4202,28 @@ export default function App() {
 
       {/* Main */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <header className="somip-header" style={{ padding: "16px 28px", borderBottom: `1px solid ${C.border}`, boxShadow: "0 1px 0 rgba(16,30,45,0.02), 0 2px 10px rgba(16,30,45,0.03)", display: "flex", alignItems: "center", justifyContent: "space-between", background: "#fff", gap: 16, flexWrap: "wrap" }}>
+        <header className="somip-header" style={{ padding: "14px 28px", background: "#0D1B2C", color: "#E9EFF5", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <button className="somip-mobile-toggle" onClick={() => setMobileNavOpen(true)} style={{ border: "none", background: "none", cursor: "pointer", padding: 4, color: C.ink }}>
+            <button className="somip-mobile-toggle" onClick={() => setMobileNavOpen(true)} style={{ border: "none", background: "none", cursor: "pointer", padding: 4, color: "#E9EFF5" }}>
               <Menu size={22} />
             </button>
+            <div className="somip-header-logo" style={{ alignItems: "center", justifyContent: "center", width: 36, height: 36, borderRadius: 6, background: settings.logoUrl ? "#fff" : ACCENT, flexShrink: 0 }}>
+              {settings.logoUrl ? <img src={settings.logoUrl} alt="Logo SOMIP" style={{ width: 32, height: 32, objectFit: "contain" }} /> : <Fuel size={19} color={ACCENT_INK} />}
+            </div>
             <div>
-              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>{viewTitle}</h1>
+              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: "#E9EFF5" }}>{viewTitle}</h1>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <SyncIndicator status={syncStatus} lastSync={lastSync} />
                 {isOfflineStart && (
                   <button type="button" onClick={() => setShowOfflineDetail((v) => !v)} data-testid="badge-offline" title="Touche pour voir la cause"
-                    style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.danger, background: "#FDEBEB", padding: "2px 8px", borderRadius: 12, border: "none", cursor: "pointer", fontFamily: "inherit" }}>
+                    style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.danger, background: "rgba(224,82,79,0.18)", padding: "2px 8px", borderRadius: 12, border: "none", cursor: "pointer", fontFamily: "inherit" }}>
                     <CloudOff size={11} /> Hors-connexion — données en cache <span style={{ fontWeight: 400 }}>{showOfflineDetail ? "▲" : "▼ cause"}</span>
                   </button>
                 )}
                 {isOfflineStart && showOfflineDetail && (() => {
                   let diag = null; try { diag = JSON.parse(localStorage.getItem("somip_startup_diag") || "null"); } catch (e) { diag = null; }
                   return (
-                    <div data-testid="offline-detail" style={{ flexBasis: "100%", fontSize: 11.5, lineHeight: 1.45, color: C.muted || "#555", background: "#FDF6F6", border: "1px solid #F2D4D4", borderRadius: 8, padding: "6px 10px" }}>
+                    <div data-testid="offline-detail" style={{ flexBasis: "100%", fontSize: 11.5, lineHeight: 1.45, color: C.muted || "#555", background: "rgba(224,82,79,0.10)", border: "1px solid #F2D4D4", borderRadius: 8, padding: "6px 10px" }}>
                       <div><b>Cause :</b> {offlineReason || "non déterminée (état antérieur à ce diagnostic)"}.</div>
                       {diag && <div><b>Dernier chargement complet réussi :</b> {(diag.totalMs / 1000).toFixed(1)} s{diag.plusLent ? ` (le plus lent : ${diag.plusLent}, ${diag.plusLentMs} ms)` : ""}, le {new Date(diag.at).toLocaleString("fr-FR")}.</div>}
                       {session?.isOfflineFallback && <div>Nouvelle tentative automatique de connexion toutes les 20 secondes.</div>}
@@ -4141,7 +4231,7 @@ export default function App() {
                   );
                 })()}
                 {offlineQueueCount > 0 && (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.warning, background: "#FFF6E5", padding: "2px 8px", borderRadius: 12 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: C.warning, background: "rgba(242,176,30,0.18)", padding: "2px 8px", borderRadius: 12 }}>
                     <CloudOff size={11} /> {offlineQueueCount} en attente
                   </span>
                 )}
@@ -4149,40 +4239,46 @@ export default function App() {
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <div style={{ fontSize: 12.5, color: C.sub, textAlign: "right", display: window.innerWidth > 640 ? "block" : "none" }}>
+            <div style={{ fontSize: 12.5, color: "#9DB0C3", textAlign: "right", display: window.innerWidth > 640 ? "block" : "none" }}>
               {new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
             </div>
-            <div style={{ width: 1, height: 30, background: C.border, display: window.innerWidth > 640 ? "block" : "none" }} />
+            <div style={{ width: 1, height: 30, background: "#223A52", display: window.innerWidth > 640 ? "block" : "none" }} />
+            <button
+              type="button" onClick={toggleTheme} data-testid="theme-toggle"
+              title={theme === "light" ? "Passer en mode sombre" : "Passer en mode clair"} aria-label="Basculer entre mode clair et mode sombre"
+              style={{ width: 36, height: 36, borderRadius: 6, border: "1px solid #223A52", background: "#112033", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: ACCENT }}
+            >
+              {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
+            </button>
             {!perms.isTotalEnergiesOnly && (
               <button
                 onClick={() => setView(isSiteRestricted ? "accueil" : "dashboard")}
                 title="Alertes"
-                style={{ position: "relative", width: 36, height: 36, borderRadius: 10, border: `1px solid ${C.border}`, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: C.sub, transition: "background .15s ease, color .15s ease" }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = C.bg; e.currentTarget.style.color = C.orange; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = "#fff"; e.currentTarget.style.color = C.sub; }}
+                style={{ position: "relative", width: 36, height: 36, borderRadius: 6, border: "1px solid #223A52", background: "#112033", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#9DB0C3" }}
               >
                 <AlertTriangle size={16} />
               </button>
             )}
             <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-              <div style={{ width: 34, height: 34, borderRadius: "50%", background: `linear-gradient(135deg, ${C.blue}, ${C.blueDark})`, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, flexShrink: 0 }}>
+              <div style={{ width: 34, height: 34, borderRadius: "50%", background: ACCENT, color: ACCENT_INK, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 13, flexShrink: 0 }}>
                 {currentUserName.trim().slice(0, 1).toUpperCase()}
               </div>
               <div style={{ fontSize: 12, textAlign: "left" }}>
-                <div style={{ fontWeight: 700, color: C.ink }}>{currentUserName}</div>
+                <div style={{ fontWeight: 700, color: "#E9EFF5" }}>{currentUserName}</div>
                 <Badge color={isAdmin ? C.orange : C.blue}>{isAdmin ? "Administrateur" : ROLE_LABELS[currentRole]}</Badge>
               </div>
             </div>
           </div>
         </header>
+        <div className="somip-hatch somip-no-print" />
 
         {notice && (
           <div className="somip-no-print" style={{
             display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
             padding: "10px 20px", fontSize: 13, fontWeight: 600,
-            background: noticeType === "error" ? "#FCEAEA" : "#E9F7EF",
+            background: noticeType === "error" ? "rgba(224,82,79,0.16)" : "rgba(52,194,122,0.16)",
             color: noticeType === "error" ? C.danger : C.success,
-            borderBottom: `1px solid ${noticeType === "error" ? "#F3C6C6" : "#C9EBD7"}`,
+            borderBottom: `1px solid ${noticeType === "error" ? "rgba(224,82,79,0.4)" : "rgba(52,194,122,0.4)"}`,
           }}>
             <span>{notice}</span>
             <button onClick={() => setNotice(null)} style={{ border: "none", background: "none", cursor: "pointer", color: "inherit", flexShrink: 0 }}>
@@ -4243,12 +4339,11 @@ function SitesHero({ sites, movements, inventaires, canManage, onOpenSite }) {
     return () => clearInterval(t);
   }, [withPhoto.length, reducedMotion]);
 
-  const wrap = { position: "relative", borderRadius: 16, overflow: "hidden", marginBottom: 20, boxShadow: C.cardShadow };
+  const wrap = { position: "relative", borderRadius: 8, overflow: "hidden", marginBottom: 20, border: `1px solid ${C.border}` };
 
   if (withPhoto.length === 0) {
     return (
-      <div className="somip-no-print" style={{ ...wrap, padding: "26px 28px", background: `linear-gradient(120deg, ${C.navy}, ${C.blue})`, color: "#fff" }}>
-        <div style={{ position: "absolute", top: -50, right: -30, width: 200, height: 200, borderRadius: "50%", background: "rgba(255,255,255,0.07)" }} />
+      <div className="somip-no-print" style={{ ...wrap, padding: "22px 24px", background: C.card, borderLeft: `4px solid ${ACCENT}`, color: C.ink }}>
         <div style={{ position: "relative" }}>
           <div style={{ fontSize: 22, fontWeight: 800 }}>Gestion de Stock SOMIP</div>
           <div style={{ fontSize: 13.5, opacity: 0.85, marginTop: 4 }}>La technologie des fluides.</div>
@@ -4339,7 +4434,7 @@ function SiteHomeView({ sites, movements, inventaires, stockOf, assignedSiteIds,
       const ventes = sumQty(dayMovs, ["sortie"]);
       const chargementLaitiers = s.isMobile ? 0 : sumQty(dayMovs, ["sortie_camion"]);
       const retourCamions = s.isMobile ? 0 : sumQty(dayMovs, ["retour_camion"]);
-      const theorique = stockDebut + reception + retourCamions - ventes - chargementLaitiers;
+      const theorique = stockDebut + reception + retourCamions - ventes - chargementLaitiers + sumDelta(dayMovs, ["transfert_camion"]);
       const inv = pickLatestInv(inventaires.filter((i) => i.siteId === s.id && (i.product || "gasoil") === "gasoil" && i.date === d));
       if (inv) {
         const ecart = inv.stockPhysique - theorique;
@@ -4626,7 +4721,7 @@ function SiteDashboardView({ sites, movements, inventaires, stockOf, truckAssign
                   <stop offset="100%" stopColor={C.blue} stopOpacity={0.02} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 10.5, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} interval={4} />
               <YAxis tick={{ fontSize: 10.5, fill: C.sub }} axisLine={false} tickLine={false} domain={[0, Math.max(site.capacity || 0, ...d.trend.map((t) => t.stock), 1)]} tickFormatter={(v) => fmt(v)} />
               <Tooltip formatter={(v) => [`${fmt(v)} L`, "Stock"]} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -4683,7 +4778,7 @@ function SiteDashboardView({ sites, movements, inventaires, stockOf, truckAssign
               <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Stock en fin de journée — {isLive ? "30 jours" : `30 jours jusqu'au ${viewDate}`} (station + camions)</div>
               <ResponsiveContainer width="100%" height={230}>
                 <AreaChart data={st.trend} margin={{ top: 6, right: 10, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 10.5, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} interval={4} />
                   <YAxis tick={{ fontSize: 10.5, fill: C.sub }} axisLine={false} tickLine={false} tickFormatter={(v) => fmt(v)} />
                   <Tooltip formatter={(v, name) => [`${fmt(v)} L`, name]} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -4905,7 +5000,7 @@ function LubricantsDashboardView({ sites, movements, inventaires, productStocks,
                   <stop offset="100%" stopColor={C.orange} stopOpacity={0.02} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 10.5, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} interval={4} />
               <YAxis tick={{ fontSize: 10.5, fill: C.sub }} axisLine={false} tickLine={false} domain={[0, Math.max(sel.cap || 0, ...detail.trend.map((t) => t.stock), 1)]} tickFormatter={(v) => fmt(v)} />
               <Tooltip formatter={(v) => [`${fmt(v)} L (≈ ${fmt(v * sel.p.densite)} kg)`, "Stock"]} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -5319,7 +5414,7 @@ function Dashboard({ sites, movements, inventaires, stockOf, purgeDemoMovements,
           <h3 style={{ margin: "0 0 14px", fontSize: 14, display: "flex", alignItems: "center", gap: 8 }}><TrendingUp size={15} color={C.blue} />{isLive ? "Stock actuel par site (L)" : `Stock au ${viewDate} par site (L)`}</h3>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={rows} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => [`${fmt(v)} L`, "Stock actuel"]} labelFormatter={(l, p) => (p && p[0] ? p[0].payload.name : l)} contentStyle={{ fontSize: 12.5, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -5876,6 +5971,10 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   const [retourCamionTruckId, setRetourCamionTruckId] = useState("");
   const [retourCuveTruckQty, setRetourCuveTruckQty] = useState("");
   const [retourCuveTruckNote, setRetourCuveTruckNote] = useState("");
+  // Transfert entre camions laitiers : chaque camion saisit SON côté (envoyé / reçu), comme pour les chargements — pas de miroir automatique.
+  const [tcSens, setTcSens] = useState("envoye");
+  const [tcAutre, setTcAutre] = useState("");
+  const [tcQty, setTcQty] = useState("");
   const [tempC, setTempC] = useState("");
   const [densite, setDensite] = useState("");
   const [stockFinMesure, setStockFinMesure] = useState("");
@@ -5925,6 +6024,10 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   const receptionN = receptions.reduce((a, r) => a + (Number(r.quantite) || 0), 0);
   const retourN = (isLub || isMobileSite) ? 0 : (isLubSite ? retoursCuve.reduce((a, r) => a + (Number(r.quantite) || 0), 0) : (Number(retourQty) || 0));
   const retourCuveTruckN = isMobileSite ? (Number(retourCuveTruckQty) || 0) : 0;
+  const autresCamions = truckSites.filter((t) => t.id !== siteId && t.active !== false);
+  const tcN = isMobileSite && !isLub ? (Number(tcQty) || 0) : 0;
+  const tcDelta = tcSens === "recu" ? tcN : -tcN;
+  const tcValide = tcN === 0 || (tcAutre !== "" && autresCamions.some((t) => t.id === tcAutre));
   // Tout site gasoil (fixe ou camion) passe par la liste répétable de compteurs — même avec un
   // seul compteur configuré, ça permet d'en ajouter un second directement depuis la Saisie
   // journalière, sans devoir d'abord le configurer sur la page Sites. Les lubrifiants restent à
@@ -5950,7 +6053,7 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   // Le retour cuve peut être saisi séparément de l'index (un compteur à la fois) : pas de
   // comparaison avec sortieQty de cette session précise, qui pourrait être vide ce jour-là.
   const venteTruck = isMobileSite ? Math.max(0, sortieQty - retourCuveTruckN) : sortieQty;
-  const stockTheoriqueAmbiant = stockDebutEffective + receptionN + retourN - sortieQty;
+  const stockTheoriqueAmbiant = stockDebutEffective + receptionN + retourN - sortieQty + (tcN > 0 ? tcDelta : 0);
   const stockTheorique15 = !skipVcf && site ? stockBeforeDate15(site, movements, date, inventaires) : 0;
 
   // Chaque produit (gasoil, chaque lubrifiant) et chaque camion a son propre compteur de sortie.
@@ -5995,17 +6098,17 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   const ecart = stockFinMesure === "" ? null : physiqueUsed - theoriqueUsed;
   const preview = ecart === null ? null : classifyEcart(ecart, theoriqueUsed, settings.objectifFreinte);
 
-  const hasSomethingToSave = receptionN > 0 || sortieQty > 0 || retourN > 0 || retourCuveTruckN > 0 || stockFinMesure !== "";
+  const hasSomethingToSave = receptionN > 0 || sortieQty > 0 || retourN > 0 || retourCuveTruckN > 0 || tcN > 0 || stockFinMesure !== "";
   const stockFinConflict = stockFinMesure !== "" && !!existingInv;
   const photosWithoutStockFin = stockFinPhotos.length > 0 && stockFinMesure === "";
-  const canSubmit = sortieValid && chargementsValid && hasSomethingToSave && receptionsMesureOk && !stockFinConflict && !photosWithoutStockFin && (!isFirstOfMonth || !hasSomethingToSave || stockDebutConfirm !== "");
+  const canSubmit = sortieValid && chargementsValid && hasSomethingToSave && receptionsMesureOk && tcValide && !stockFinConflict && !photosWithoutStockFin && (!isFirstOfMonth || !hasSomethingToSave || stockDebutConfirm !== "");
 
   const resetDayFields = () => {
     setReceptions([{ quantite: "", ref: "", tempSite: "", densSite: "" }]);
     setIndexAvant(""); setIndexApres(""); setDestinataire(""); setChargements([{ camion: "", quantite: "" }]);
     setIndexBloque(false); setSortieDirecte("");
     setCompteurReadings([{ compteur: meters[0] || "Compteur", indexAvant: "", indexApres: "" }]);
-    setRetourQty(""); setRetourNote(""); setRetourCamionTruckId(""); setRetoursCuve([{ camion: "", quantite: "" }]); setRetourCuveTruckQty(""); setRetourCuveTruckNote(""); setTempC(""); setDensite("");
+    setRetourQty(""); setRetourNote(""); setRetourCamionTruckId(""); setRetoursCuve([{ camion: "", quantite: "" }]); setRetourCuveTruckQty(""); setRetourCuveTruckNote(""); setTcSens("envoye"); setTcAutre(""); setTcQty(""); setTempC(""); setDensite("");
     setStockFinMesure(""); setCommentaireInv(""); setStockFinPhotos([]);
   };
 
@@ -6126,6 +6229,11 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
         const ok = await addMovement({ siteId, product, type: "retour_cuve_camion", date, quantity: retourCuveTruckN, delta: 0, destination: retourCuveTruckNote, ...vcfExtra(retourCuveTruckN) });
         if (!ok) return;
       }
+      if (tcN > 0) {
+        // Variation de stock signée : −quantité si ce camion envoie, +quantité s'il reçoit ; relatedSiteId = l'autre camion.
+        const ok = await addMovement({ siteId, product, type: "transfert_camion", date, quantity: tcN, delta: tcDelta, relatedSiteId: tcAutre });
+        if (!ok) return;
+      }
       if (stockFinMesure !== "") {
         const invExtra = vcfFin
           ? { temperatureC: Number(tempC), densiteObservee: Number(densite), densite15: vcfFin.densite15, vcf: vcfFin.vcf, stockPhysique15: vcfFin.volume15 }
@@ -6145,7 +6253,7 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   // (qui se vident après l'enregistrement), pour rester juste même après un rechargement.
   const theoriqueDuJourSauve = stockDebutEffective
     + sumQty(dayMovs, ["reception"]) + sumQty(dayMovs, ["retour_camion"])
-    - sumQty(dayMovs, ["sortie"]) - sumQty(dayMovs, ["sortie_camion"]);
+    - sumQty(dayMovs, ["sortie"]) - sumQty(dayMovs, ["sortie_camion"]) + sumDelta(dayMovs, ["transfert_camion"]);
   const gainPerteJour = existingInv ? existingInv.stockPhysique - theoriqueDuJourSauve : null;
   // Pour un camion : la "Sortie terrain" saisie est la sortie GLOBALE de la journée (ce qui a
   // quitté la citerne), qui peut inclure une part revenue en cuve plutôt que distribuée. La vraie
@@ -6197,12 +6305,12 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
           )}
 
           {existingInv && canManage && (
-            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "#FCEAEA", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
+            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "rgba(224,82,79,0.16)", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
               Cette journée est déjà enregistrée pour ce site/produit (Stock fin : {fmt(existingInv.stockPhysique)} L). Pour éviter un doublon, l'enregistrement est bloqué. Si tu dois corriger cette journée, supprime d'abord la ligne "Stock fin" dans le tableau à droite, puis ressaisis.
             </div>
           )}
           {existingInv && !canManage && (
-            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "#FCEAEA", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
+            <div style={{ margin: "-6px 0 12px", padding: "9px 12px", background: "rgba(224,82,79,0.16)", borderRadius: 8, fontSize: 11.5, color: C.danger }}>
               Cette journée est déjà enregistrée pour ce site/produit (Stock fin : {fmt(existingInv.stockPhysique)} L). Pour éviter un doublon, l'enregistrement est bloqué — demande au Superviseur de corriger si besoin.
             </div>
           )}
@@ -6559,6 +6667,28 @@ return (
             </>
           )}
 
+{isMobileSite && !isLub && (
+<>
+<p style={{ margin: "10px 0 6px", fontSize: 12, fontWeight: 700, color: C.ink }}>Transfert entre camions laitiers</p>
+<div style={{ display: "flex", gap: 8 }}>
+<div style={{ flex: 1 }}><Field label="Sens">
+<select data-testid="tc-sens" className="somip-select" value={tcSens} onChange={(e) => setTcSens(e.target.value)}>
+<option value="envoye">Envoyé à un autre camion</option>
+<option value="recu">Reçu d'un autre camion</option>
+</select>
+</Field></div>
+<div style={{ flex: 1 }}><Field label={tcSens === "recu" ? "Camion donneur" : "Camion destinataire"}>
+<select data-testid="tc-autre" className="somip-select" value={tcAutre} onChange={(e) => setTcAutre(e.target.value)}>
+<option value="">— choisir —</option>
+{autresCamions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+</select>
+</Field></div>
+<div style={{ flex: 1 }}><Field label="Quantité (L)"><input data-testid="tc-qty" type="number" className="somip-input" value={tcQty} onChange={(e) => setTcQty(e.target.value)} placeholder="0" /></Field></div>
+</div>
+{tcN > 0 && !tcValide && <p data-testid="tc-erreur" style={{ margin: "-4px 0 8px", fontSize: 11.5, color: C.danger, fontWeight: 600 }}>⛔ Choisis le camion {tcSens === "recu" ? "donneur" : "destinataire"} du transfert : enregistrement bloqué tant que ce n'est pas renseigné.</p>}
+{tcN > 0 && tcValide && <p data-testid="tc-resume" style={{ margin: "-4px 0 8px", fontSize: 11.5, color: C.sub }}>Transfert {tcSens === "recu" ? "reçu de" : "envoyé à"} {autresCamions.find((t) => t.id === tcAutre)?.name} : {tcSens === "recu" ? "+" : "−"}{fmt(tcN)} L sur ce camion. À saisir aussi sur l'autre camion ({tcSens === "recu" ? "envoyé" : "reçu"}) — pas de miroir automatique ; le rapport « Transferts entre camions » vérifie que les deux côtés concordent.</p>}
+</>
+)}
           {!isLub && (
             <>
               <p style={{ margin: "10px 0 6px", fontSize: 12, fontWeight: 700, color: C.ink }}>Température &amp; densité (du jour)</p>
@@ -6636,9 +6766,9 @@ return (
             {dayMovs.length === 0 && <EmptyRow colSpan={canManage ? 4 : 3} text="Aucune écriture pour ce jour." />}
             {dayMovs.map((m) => {
               const meta = TYPE_META[m.type];
-              const label = m.type === "reception" ? (isMobileSite ? "Chargement" : "Réception") : m.type === "sortie" ? (isMobileSite ? "Sortie terrain" : "Vente") : m.type === "sortie_camion" ? "Camion" : m.type === "retour_camion" ? "Retour" : m.type === "retour_cuve_camion" ? "Retour cuve" : "Ajustement";
+              const label = m.type === "reception" ? (isMobileSite ? "Chargement" : "Réception") : m.type === "sortie" ? (isMobileSite ? "Sortie terrain" : "Vente") : m.type === "sortie_camion" ? "Camion" : m.type === "retour_camion" ? "Retour" : m.type === "retour_cuve_camion" ? "Retour cuve" : m.type === "transfert_camion" ? (m.delta < 0 ? "Transfert envoyé" : "Transfert reçu") : "Ajustement";
               const nameOf = (id) => sites.find((s) => s.id === id)?.name || id;
-              const detail = m.type === "reception" ? (m.ref || "—") : m.type === "sortie" ? (m.destinataire || "—") : m.type === "retour_cuve_camion" ? (m.destination ? nameOf(m.destination) : "—") : m.camion ? `${nameOf(m.camion)} ${m.type === "retour_camion" ? "←" : "→"} ${m.destination || "—"}` : "—";
+              const detail = m.type === "reception" ? (m.ref || "—") : m.type === "sortie" ? (m.destinataire || "—") : m.type === "retour_cuve_camion" ? (m.destination ? nameOf(m.destination) : "—") : m.type === "transfert_camion" ? (m.relatedSiteId ? `${m.delta < 0 ? "→" : "←"} ${nameOf(m.relatedSiteId)}` : "—") : m.camion ? `${nameOf(m.camion)} ${m.type === "retour_camion" ? "←" : "→"} ${m.destination || "—"}` : "—";
               const transfer = m.type === "sortie_camion" && m.camion ? transferLabel(sites, truckAssignments || [], m.camion, siteId, m.date) : "";
               return (
                 <tr key={m.id}>
@@ -6655,7 +6785,7 @@ return (
 {aMesureSite(m)
 ? `Mesure site : ${m.temperatureSite}°C · densité ${m.densiteSite}`
 : (m.temperatureC !== undefined || m.densiteObservee !== undefined)
-? `Mesure du jour : ${m.temperatureC !== undefined ? `${m.temperatureC}°C` : ""}${m.temperatureC !== undefined && m.densiteObservee !== undefined ? " · " : ""}${m.densiteObservee !== undefined ? `densité ${m.densiteObservee}` : ""}`
+? `Ancienne saisie : ${m.temperatureC !== undefined ? `${m.temperatureC}°C` : ""}${m.temperatureC !== undefined && m.densiteObservee !== undefined ? " · " : ""}${m.densiteObservee !== undefined ? `densité ${m.densiteObservee}` : ""}`
 : "Température/densité non saisies"}
 </span>
 {receptionSansMesureSite(m) && <span data-testid={`recep-pastille-${m.id}`}><PastilleMesureManquante /></span>}
@@ -7117,7 +7247,7 @@ function InventairesView({ sites, inventaires, movements, truckAssignments, stoc
     const dateMovs = movements.filter((m) => m.siteId === truckId && (m.product || "gasoil") === "gasoil" && m.date === date);
     const reception = sumQty(dateMovs, ["reception"]);
     const vente = sumQty(dateMovs, ["sortie"]);
-    const theorique = stockDebut + reception - vente;
+    const theorique = stockDebut + reception - vente + sumDelta(dateMovs, ["transfert_camion"]);
     const jauge = pickLatestInv(inventaires.filter((i) => i.siteId === truckId && (i.product || "gasoil") === "gasoil" && i.date === date));
     return { truck, stockDebut, reception, vente, theorique, jauge: jauge ? jauge.stockPhysique : null };
   }).filter(Boolean);
@@ -7405,14 +7535,191 @@ function InventairesView({ sites, inventaires, movements, truckAssignments, stoc
       )}
 
       {mainTab === "officiel" && (
-        <InventaireOfficielTab sites={scopedSites} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} inventairesOfficiels={scopedInventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} canWrite={canInventaireOfficiel} canManage={canManage} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={canSignSomip} canSignOperateur={canSignOperateur} canSignTotal={canSignTotal} isTotalEnergiesOnly={isTotalEnergiesOnly} productStocks={productStocks} />
+        <InventaireOfficielTab movements={movements} inventaires={inventaires} allSites={sites} truckAssignments={truckAssignments} sites={scopedSites} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} inventairesOfficiels={scopedInventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} canWrite={canInventaireOfficiel} canManage={canManage} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={canSignSomip} canSignOperateur={canSignOperateur} canSignTotal={canSignTotal} isTotalEnergiesOnly={isTotalEnergiesOnly} productStocks={productStocks} />
       )}
     </div>
   );
 }
 
+/* ---- Situation de stock d'un site à une date, calculée depuis l'application (pour le PDF d'inventaire inopiné) ---- */
+function situationSiteDate(site, movements, inventaires, date, inventairesOfficiels, allSites, truckAssignments) {
+  const debutMois = `${date.slice(0, 7)}-01`;
+  const gj = (list, types) => sumQty(list, types);
+  // Jour choisi
+  const dayMovs = movements.filter((m) => m.siteId === site.id && (m.product || "gasoil") === "gasoil" && m.date === date);
+  const stockDebutJour = stockBeforeDate(site, movements, date, inventaires);
+  const jour = {
+    stockDebut: stockDebutJour,
+    receptions: gj(dayMovs, ["reception"]),
+    retours: gj(dayMovs, ["retour_camion"]),
+    ventes: gj(dayMovs, ["sortie"]),
+    chargements: gj(dayMovs, ["sortie_camion"]),
+    autres: sumDelta(dayMovs, ["transfert_camion"]),
+  };
+  jour.theorique = jour.stockDebut + jour.receptions + jour.retours - jour.ventes - jour.chargements + jour.autres;
+  const invJour = pickLatestInv(inventaires.filter((i) => i.siteId === site.id && (i.product || "gasoil") === "gasoil" && i.date === date));
+  jour.jauge = invJour ? invJour.stockPhysique : null;
+  jour.ecart = invJour ? invJour.stockPhysique - jour.theorique : null;
+  jour.stockFin = invJour ? invJour.stockPhysique : jour.theorique;
+  // Cumul du 1er du mois jusqu'à la date
+  const mois = movementsInRange(movements, site.id, debutMois, date);
+  const cumul = {
+    debutMois,
+    stockDebut: stockBeforeDate(site, movements, debutMois, inventaires),
+    receptions: gj(mois, ["reception"]),
+    retours: gj(mois, ["retour_camion"]),
+    ventes: gj(mois, ["sortie"]),
+    chargements: gj(mois, ["sortie_camion"]),
+    autres: sumDelta(mois, ["transfert_camion"]),
+  };
+  const gp = gainPerteMois(site, movements, inventaires, date);
+  cumul.ecart = gp.ecartCumule;
+  cumul.joursAvecJauge = gp.daysWithJauge;
+  cumul.entrees = cumul.receptions + cumul.retours + (cumul.autres > 0 ? cumul.autres : 0);
+  cumul.sorties = cumul.ventes + cumul.chargements + (cumul.autres < 0 ? -cumul.autres : 0);
+  const cumul15 = {
+    stockDebut: stockBeforeDate15(site, movements, debutMois, inventaires),
+    receptions: sumQty15(mois, ["reception"]),
+    retours: sumQty15(mois, ["retour_camion"]),
+    ventes: sumQty15(mois, ["sortie"]),
+    chargements: sumQty15(mois, ["sortie_camion"]),
+  };
+  cumul15.entrees = cumul15.receptions + cumul15.retours;
+  cumul15.sorties = cumul15.ventes + cumul15.chargements;
+  cumul15.stockFin = anchoredStock15(site.id, site.stockInitial, movements, inventaires, "gasoil", date, true);
+  const gp15 = gainPerteMois15(site, movements, inventaires, date);
+  cumul15.ecart = gp15.ecartCumule;
+  cumul15.joursAvecJauge = gp15.daysWithJauge;
+  // Index des compteurs de vente : début du mois (index avant du 1er relevé) et fin à la date (index après du dernier relevé).
+  const parCompteur = {};
+  mois.filter((m) => ["sortie", "sortie_camion", "retour_camion"].includes(m.type) && m.indexAvant !== undefined && m.indexApres !== undefined)
+    .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.createdAt || "").localeCompare(b.createdAt || "")))
+    .forEach((m) => {
+      const k = m.compteur || "Compteur";
+      if (!parCompteur[k]) parCompteur[k] = { compteur: k, debut: Number(m.indexAvant), fin: Number(m.indexApres) };
+      else parCompteur[k].fin = Number(m.indexApres);
+    });
+  const indexCompteurs = Object.values(parCompteur).sort((a, b) => String(a.compteur).localeCompare(String(b.compteur), "fr", { numeric: true }));
+  // Inventaire officiel enregistré ce jour-là (gasoil) : comparaison avec le stock de l'application
+  const off = (inventairesOfficiels || []).filter((i) => i.siteId === site.id && i.date === date && (!i.produit || i.produit === "gasoil"));
+  const offInopine = off.find((i) => i.type === "inopine") || off[0] || null;
+  // Prehomo / Okouma : stock des camions laitiers rattachés à cette date, à cumuler avec celui du site (même règle que l'Exposition).
+  const laitiers = [];
+  if (LUBRICANT_SITE_IDS.includes(site.id)) {
+    for (const truckId of trucksAssignedAt(truckAssignments || [], site.id, date)) {
+      const truck = (allSites || []).find((x) => x.id === truckId);
+      if (!truck) continue;
+      const tInv = pickLatestInv(inventaires.filter((i) => i.siteId === truckId && (i.product || "gasoil") === "gasoil" && i.date <= date));
+      laitiers.push({ nom: truck.name, stock: tInv ? tInv.stockPhysique : stockThroughDate(truck, movements, date, inventaires), source: tInv ? `jauge du ${formatDateShort(tInv.date)}` : "théorique" });
+    }
+  }
+  const stockLaitiers = laitiers.reduce((a, t) => a + t.stock, 0);
+  return { jour, cumul, cumul15, offInopine, laitiers, stockLaitiers, indexCompteurs };
+}
+async function exportSituationSiteDatePdf(site, date, sit, productStocks, noms) {
+  const sg = (n) => `${n > 0 ? "+" : ""}${fmt(n)} L`;
+  const { jour, cumul, offInopine, laitiers, stockLaitiers, indexCompteurs } = sit;
+  const L15 = (n) => `${fmt(n)} L`; // litres ambiants
+  const sections = [
+    ...((indexCompteurs.length && !(offInopine && (offInopine.indexCompteurs || []).length)) ? [{
+      heading: "INDEX — RELEVÉ COMPTEUR",
+      columns: ["Compteur", "Index fin"],
+      rows: indexCompteurs.map((c) => [c.compteur, fmt(c.fin)]),
+    }] : []),
+    {
+      heading: `CUMUL DU MOIS À DATE (${formatDateShort(`${date.slice(0, 7)}-01`)} AU ${formatDateShort(date)})`,
+      columns: ["Rubrique", "Litres (ambiant)"],
+      rows: [
+        ["Stock début du mois", L15(cumul.stockDebut)],
+        ["Entrées — réceptions", L15(cumul.receptions)],
+        ...(cumul.retours ? [["Entrées — retours camions laitiers", L15(cumul.retours)]] : []),
+        ["Sorties — ventes", L15(cumul.ventes)],
+        ...(cumul.chargements ? [["Sorties — chargements camions laitiers", L15(cumul.chargements)]] : []),
+        ...(cumul.autres ? [["Transferts entre camions", sg(cumul.autres)]] : []),
+        ["Total entrées", L15(cumul.entrees)],
+        ["Total sorties", L15(cumul.sorties)],
+        [`Stock fin au ${formatDateShort(date)}`, L15(jour.stockFin)],
+      ],
+      totalsRow: ["Gain / Perte cumulé du mois", sg(cumul.ecart)],
+    },
+  ];
+  const siteStock = offInopine ? offInopine.stockAmbiant : jour.stockFin;
+  const combine = LUBRICANT_SITE_IDS.includes(site.id);
+  if (combine) {
+    sections.push({
+      heading: "STOCK SITE + CAMIONS LAITIERS RATTACHÉS",
+      columns: ["Désignation", "Litres (ambiant)"],
+      rows: [
+        [`${site.name} (site)${offInopine ? " — inventaire" : ""}`, `${fmt(siteStock)} L`],
+        ...(laitiers.length ? laitiers.map((t) => [`${t.nom} (laitier, ${t.source})`, `${fmt(t.stock)} L`]) : [["Aucun camion laitier rattaché à cette date", "0 L"]]),
+      ],
+      totalsRow: ["Stock cumulé site + laitiers", `${fmt(siteStock + stockLaitiers)} L`],
+    });
+  }
+  // Même modèle que l'inventaire mensuel : si un inventaire officiel existe ce jour-là, on reprend
+  // ses cuves, index, dépotage et signatures ; sinon, la situation est tirée des seules données de l'application.
+  const inv = offInopine
+    ? { ...offInopine, commentaire: "", type: "inopine", inventoriste: offInopine.inventoriste, operateur: "" }
+    : { siteId: site.id, date, type: "inopine", produit: "gasoil", inventoriste: "", operateur: "", cuves: [], indexCompteurs: [], depotage: [], stockAmbiant: jour.stockFin };
+  await exportInventaireOfficielToPdf(inv, site, productStocks, { sections, ambiantSeul: true, inventoristes: (noms.inventoristes || []).filter((n) => n && n.trim()), sansOperateur: true, ...(combine ? { totalAmbiant: siteStock + stockLaitiers } : {}) });
+}
+function SituationAppPanel({ sites, allSites, truckAssignments, productStocks, movements, inventaires, inventairesOfficiels }) {
+  const [siteId, setSiteId] = useState(sites[0]?.id || "");
+  const [date, setDate] = useState(todayStr());
+  const [busy, setBusy] = useState(false);
+  const [inventoriste1, setInventoriste1] = useState("Albain LONGA");
+  const [inventoriste2, setInventoriste2] = useState("André Xavier ADECHAINT");
+  const site = sites.find((s) => s.id === siteId) || sites[0];
+  if (!site) return null;
+  const sit = situationSiteDate(site, movements, inventaires, date, inventairesOfficiels, allSites, truckAssignments);
+  const { jour, cumul } = sit;
+  const sg = (n) => `${n > 0 ? "+" : ""}${fmt(n)} L`;
+  const colorEcart = (n) => (n === null ? C.sub : n < 0 ? C.danger : n > 0 ? C.success : C.sub);
+  const Ligne = ({ label, value, bold, color }) => (
+    <div style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", fontSize: 12.5 }}>
+      <span style={{ color: C.sub, fontWeight: bold ? 700 : 400 }}>{label}</span>
+      <span className="somip-mono" style={{ fontWeight: bold ? 700 : 600, color: color || C.ink }}>{value}</span>
+    </div>
+  );
+  return (
+    <div className="somip-panel" style={{ flex: "1 1 100%", padding: 18 }} data-testid="situation-app-panel">
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 10 }}>
+        <h3 style={{ margin: 0, fontSize: 14, display: "flex", alignItems: "center", gap: 8, flex: "1 1 260px" }}><Printer size={15} color={C.blue} />Situation depuis l'application — PDF inventaire inopiné</h3>
+        <div style={{ width: 200 }}>
+          <Field label="Site"><select className="somip-select" value={site.id} onChange={(e) => setSiteId(e.target.value)}>{sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+        </div>
+        <div style={{ width: 160 }}><Field label="Date"><input type="date" className="somip-input" value={date} onChange={(e) => setDate(e.target.value)} /></Field></div>
+        <div style={{ width: 190 }}><Field label="Inventoriste 1"><input className="somip-input" value={inventoriste1} onChange={(e) => setInventoriste1(e.target.value)} placeholder="Nom" /></Field></div>
+        <div style={{ width: 190 }}><Field label="Inventoriste 2"><input className="somip-input" value={inventoriste2} onChange={(e) => setInventoriste2(e.target.value)} placeholder="Nom" /></Field></div>
+        <button className="somip-btn somip-btn-primary" style={{ marginBottom: 12 }} disabled={busy || !date} onClick={async () => { setBusy(true); try { await exportSituationSiteDatePdf(site, date, sit, productStocks, { inventoristes: [inventoriste1, inventoriste2] }); } finally { setBusy(false); } }}>
+          <Download size={14} /> {busy ? "Création…" : "Imprimer en PDF"}
+        </button>
+      </div>
+            <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 280px", background: C.bg, borderRadius: 8, padding: 12 }}>
+          <p style={{ margin: "0 0 6px", fontSize: 12, fontWeight: 700 }}>Cumul du mois à date — ambiant</p>
+          <Ligne label="Stock début du mois" value={`${fmt(cumul.stockDebut)} L`} />
+          <Ligne label="Total entrées" value={`${fmt(cumul.entrees)} L`} />
+          <Ligne label="Total sorties" value={`${fmt(cumul.sorties)} L`} />
+          <Ligne label="Stock fin" value={`${fmt(jour.stockFin)} L`} bold />
+          <Ligne label="Gain / Perte cumulé" value={sg(cumul.ecart)} bold color={colorEcart(cumul.ecart)} />
+        </div>
+        {LUBRICANT_SITE_IDS.includes(site.id) && (
+          <div style={{ flex: "1 1 280px", background: C.bg, borderRadius: 8, padding: 12 }}>
+            <p style={{ margin: "0 0 6px", fontSize: 12, fontWeight: 700 }}>Site + laitiers rattachés</p>
+            <Ligne label={`${site.name} (site)`} value={`${fmt(sit.offInopine ? sit.offInopine.stockAmbiant : jour.stockFin)} L`} />
+            {sit.laitiers.map((t) => <Ligne key={t.nom} label={`${t.nom} (laitier)`} value={`${fmt(t.stock)} L`} />)}
+            {sit.laitiers.length === 0 && <Ligne label="Aucun laitier rattaché" value="0 L" />}
+            <Ligne label="Stock cumulé" value={`${fmt((sit.offInopine ? sit.offInopine.stockAmbiant : jour.stockFin) + sit.stockLaitiers)} L`} bold />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /* ---- Inventaire officiel (inopiné / mensuel) — cuve par cuve, avec PDF signé ---- */
-function InventaireOfficielTab({ sites, siteTanks, siteDepotageMeters, siteMeters, inventairesOfficiels, addInventaireOfficiel, editInventaireOfficiel, deleteInventaireOfficiel, canWrite, canManage, signInventaireOfficiel, canSignSomip, canSignOperateur, canSignTotal, isTotalEnergiesOnly, productStocks }) {
+function InventaireOfficielTab({ movements, inventaires, allSites, truckAssignments, sites, siteTanks, siteDepotageMeters, siteMeters, inventairesOfficiels, addInventaireOfficiel, editInventaireOfficiel, deleteInventaireOfficiel, canWrite, canManage, signInventaireOfficiel, canSignSomip, canSignOperateur, canSignTotal, isTotalEnergiesOnly, productStocks }) {
   const fixedSites = sites.filter((s) => !s.isMobile);
   const [siteId, setSiteId] = useState(fixedSites[0]?.id || "");
   const [date, setDate] = useState(todayStr());
@@ -7627,6 +7934,7 @@ function InventaireOfficielTab({ sites, siteTanks, siteDepotageMeters, siteMeter
 
   return (
     <div style={{ display: "flex", gap: 18, alignItems: "flex-start", flexWrap: "wrap" }}>
+      <SituationAppPanel sites={fixedSites} allSites={allSites || sites} truckAssignments={truckAssignments || []} productStocks={productStocks} movements={movements || []} inventaires={inventaires || []} inventairesOfficiels={inventairesOfficiels} />
       {canWrite && (
         <div className="somip-panel" style={{ padding: 18, flex: "1 1 460px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
@@ -8093,6 +8401,7 @@ function renderReportTab(tab, ctx) {
       exportToExcel={exportToExcel} exportToPdf={exportToPdf} PresentationPanel={BilanPresentationPanel} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={objectifFreinte} /> : null;
     case "ecart_mensuel": return canSee ? <EcartMensuelReport sites={sites} movements={movements} inventaires={inventaires} assignedSiteIds={assignedSiteIds} /> : null;
     case "transferts": return canSee ? <TransfersReport sites={sites} movements={movements} truckAssignments={truckAssignments} /> : null;
+    case "transferts_camions": return canSee ? <TruckTransfersReport sites={sites} movements={movements} /> : null;
     case "retours_chargements": return canSee ? <RetoursChargementsReport sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} /> : null;
     default: return null;
   }
@@ -8113,7 +8422,7 @@ const DOC_PAGES = {
   },
   doc_transferts: {
     label: "Transferts", icon: Truck, allowed: ({ canManage, isSiteRestricted }) => canManage || isSiteRestricted,
-    tabs: [{ id: "transferts", label: "Transferts entre sites" }, { id: "retours_chargements", label: "Retours cuve & Chargements" }],
+    tabs: [{ id: "transferts", label: "Transferts entre sites" }, { id: "transferts_camions", label: "Transferts entre camions" }, { id: "retours_chargements", label: "Retours cuve & Chargements" }],
   },
   doc_bilan_sap: {
     label: "Bilan matières", icon: Factory, allowed: ({ canManage, isSiteRestricted }) => canManage || isSiteRestricted,
@@ -8218,12 +8527,13 @@ function MonthlySiteLedgerReport({ sites, movements, inventaires, assignedSiteId
       const retourCamions = isTruck ? 0 : sumQty(dayMovs, ["retour_camion"]);
       const retourCuve = isTruck ? sumQty(dayMovs, ["retour_cuve_camion"]) : 0;
       const ventes = isTruck ? Math.max(0, ventesRaw - retourCuve) : ventesRaw; // affichage : vente terrain nette
-      const stockTheorique = stockDebut + reception + retourCamions - ventesRaw - chargementLaitiers;
+      const transfertCamion = isTruck ? sumDelta(dayMovs, ["transfert_camion"]) : 0;
+    const stockTheorique = stockDebut + reception + retourCamions - ventesRaw - chargementLaitiers + transfertCamion;
       const indexLabel = indexPairsLabel(dayMovs, ["sortie", "sortie_camion"]);
       const tempDensiteLbl = tempDensiteLabel(dayMovs, ["reception"]);
       const inv = pickLatestInv(inventaires.filter((i) => i.siteId === site.id && (i.product || "gasoil") === "gasoil" && i.date === d));
       const stockJauge = inv ? inv.stockPhysique : null;
-      days.push({ date: d, stockDebut, reception, ventes, chargementLaitiers, retourCuve, indexLabel, tempDensiteLbl, stockTheorique, stockJauge, ecart: stockJauge !== null ? stockJauge - stockTheorique : null });
+      days.push({ date: d, stockDebut, reception, ventes, chargementLaitiers, retourCuve, transfertCamion, indexLabel, tempDensiteLbl, stockTheorique, stockJauge, ecart: stockJauge !== null ? stockJauge - stockTheorique : null });
       cur.setDate(cur.getDate() + 1);
     }
   }
@@ -8247,7 +8557,7 @@ function MonthlySiteLedgerReport({ sites, movements, inventaires, assignedSiteId
     name: "Synthèse", rows: days.map((d) => ({
       Date: d.date, "Stock début (L)": Math.round(d.stockDebut), [`${receptionLabel} (L)`]: Math.round(d.reception), [`${ventesLabel} (L)`]: Math.round(d.ventes),
       ...(isLubSite ? { "Chargement laitiers (L)": Math.round(d.chargementLaitiers) } : {}),
-      ...(isTruck ? { "Retour Cuve (L)": Math.round(d.retourCuve) } : {}),
+      ...(isTruck ? { "Retour Cuve (L)": Math.round(d.retourCuve), "Transfert camion (± L)": Math.round(d.transfertCamion) } : {}),
       "Index (compteurs)": d.indexLabel || "", "Temp./Densité (réception)": d.tempDensiteLbl || "",
       "Stock théorique (L)": Math.round(d.stockTheorique), "Stock jauge (L)": d.stockJauge !== null ? Math.round(d.stockJauge) : "",
       "Gain/Perte (L)": d.ecart !== null ? Math.round(d.ecart) : "",
@@ -8260,13 +8570,13 @@ function MonthlySiteLedgerReport({ sites, movements, inventaires, assignedSiteId
     period: `Mois de ${bounds.start} au ${bounds.end}`,
     columns: [
       "Date", "Stock début", receptionLabel, ventesLabel,
-      ...(isLubSite ? ["Chargement laitiers"] : []), ...(isTruck ? ["Retour Cuve"] : []),
+      ...(isLubSite ? ["Chargement laitiers"] : []), ...(isTruck ? ["Retour Cuve", "Transfert camion"] : []),
       "Index (compteurs)", "Temp./Densité", "Stock théorique", "Stock jauge", "Gain/Perte",
     ],
     rows: days.map((d) => [
       d.date, `${fmt(d.stockDebut)} L`, d.reception ? `+${fmt(d.reception)} L` : "—", d.ventes ? `${fmt(d.ventes)} L` : "—",
       ...(isLubSite ? [d.chargementLaitiers ? `${fmt(d.chargementLaitiers)} L` : "—"] : []),
-      ...(isTruck ? [d.retourCuve ? `−${fmt(d.retourCuve)} L` : "—"] : []),
+      ...(isTruck ? [d.retourCuve ? `−${fmt(d.retourCuve)} L` : "—", d.transfertCamion ? `${d.transfertCamion > 0 ? "+" : "−"}${fmt(Math.abs(d.transfertCamion))} L` : "—"] : []),
       d.indexLabel || "—",
       d.tempDensiteLbl || "—",
       `${fmt(d.stockTheorique)} L`, d.stockJauge !== null ? `${fmt(d.stockJauge)} L` : "—",
@@ -8313,6 +8623,7 @@ function MonthlySiteLedgerReport({ sites, movements, inventaires, assignedSiteId
                 <th style={{ textAlign: "right" }}>{receptionLabel}</th><th style={{ textAlign: "right" }}>{ventesLabel}</th>
                 {isLubSite && <th style={{ textAlign: "right" }}>Chargement laitiers</th>}
                 {isTruck && <th style={{ textAlign: "right" }}>Retour Cuve</th>}
+{isTruck && <th style={{ textAlign: "right" }}>Transfert camion</th>}
                 <th>Index (compteurs)</th>
                 <th>Temp./Densité</th>
                 <th style={{ textAlign: "right" }}>Stock théorique</th><th style={{ textAlign: "right" }}>Stock jauge</th>
@@ -8320,7 +8631,7 @@ function MonthlySiteLedgerReport({ sites, movements, inventaires, assignedSiteId
               </tr>
             </thead>
             <tbody>
-              {days.length === 0 && <EmptyRow colSpan={isLubSite || isTruck ? 9 : 8} text="Sélectionne un site." />}
+              {days.length === 0 && <EmptyRow colSpan={isTruck ? 10 : isLubSite ? 9 : 8} text="Sélectionne un site." />}
               {days.map((d) => (
                 <tr key={d.date}>
                   <td className="somip-mono" style={{ fontWeight: 600 }}>{d.date}</td>
@@ -8329,6 +8640,7 @@ function MonthlySiteLedgerReport({ sites, movements, inventaires, assignedSiteId
                   <td className="somip-mono" style={{ textAlign: "right", color: d.ventes ? C.ink : C.sub, fontWeight: d.ventes ? 600 : 400 }}>{d.ventes ? `${fmt(d.ventes)} L` : "—"}</td>
                   {isLubSite && <td className="somip-mono" style={{ textAlign: "right", color: d.chargementLaitiers ? C.orange : C.sub, fontWeight: d.chargementLaitiers ? 600 : 400 }}>{d.chargementLaitiers ? `${fmt(d.chargementLaitiers)} L` : "—"}</td>}
                   {isTruck && <td className="somip-mono" style={{ textAlign: "right", color: d.retourCuve ? C.danger : C.sub }}>{d.retourCuve ? `−${fmt(d.retourCuve)} L` : "—"}</td>}
+{isTruck && <td className="somip-mono" data-testid={`ledger-transfert-${d.date}`} style={{ textAlign: "right", color: d.transfertCamion ? C.blue : C.sub, fontWeight: d.transfertCamion ? 600 : 400 }}>{d.transfertCamion ? `${d.transfertCamion > 0 ? "+" : "−"}${fmt(Math.abs(d.transfertCamion))} L` : "—"}</td>}
                   <td className="somip-mono" style={{ fontSize: 12, color: C.sub }}>{d.indexLabel || "—"}</td>
                   <td style={{ fontSize: 12, color: C.sub }}>{d.tempDensiteLbl || "—"}</td>
                   <td className="somip-mono" style={{ textAlign: "right", fontWeight: 700 }}>{fmt(d.stockTheorique)} L</td>
@@ -8343,7 +8655,7 @@ function MonthlySiteLedgerReport({ sites, movements, inventaires, assignedSiteId
         </div>
         <p style={{ marginTop: 14, fontSize: 11, color: C.sub }}>
           {isTruck
-            ? "Stock théorique = Stock début + Chargement − Sortie Fiche Terrain − Retour Cuve (calcul pur). Stock jauge = dernière mesure physique saisie ce jour-là. Gain/Perte = Stock jauge − Stock théorique."
+            ? "Stock théorique = Stock début + Chargement − Sortie Fiche Terrain ± Transfert entre camions (calcul pur ; le Retour Cuve est déjà inclus dans la Sortie du compteur). Stock jauge = dernière mesure physique saisie ce jour-là. Gain/Perte = Stock jauge − Stock théorique."
             : isLubSite
             ? "Stock théorique = Stock début + Réception − Ventes − Chargement laitiers (calcul pur). Le Chargement laitiers crée automatiquement le Chargement correspondant côté camion. Stock jauge = dernière mesure physique saisie ce jour-là. Gain/Perte = Stock jauge − Stock théorique."
             : "Stock théorique = Stock début + Réception − Ventes (calcul pur). Stock jauge = dernière mesure physique saisie ce jour-là. Gain/Perte = Stock jauge − Stock théorique."}
@@ -8415,7 +8727,7 @@ function DailyReport({ sites, movements, inventaires }) {
         <div style={{ marginTop: 20, height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows.map((r) => ({ code: r.site.code, Réceptions: r.receptions, "Retours": r.retours, Sorties: r.sorties }))} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => `${fmt(v)} L`} contentStyle={{ fontSize: 12, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -8483,7 +8795,7 @@ function DecadeReport({ sites, movements, inventaires }) {
         <div style={{ marginTop: 20, height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows.map((r) => ({ code: r.site.code, Réceptions: r.receptions, Retours: r.retours, Sorties: r.sorties }))} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => `${fmt(v)} L`} contentStyle={{ fontSize: 12, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -8556,7 +8868,7 @@ function MonthlyReport({ sites, movements, inventaires, settings }) {
         <div style={{ marginTop: 20, height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows.map((r) => ({ code: r.site.code, freinte: r.tauxMoyen || 0 }))} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#EEF1F3" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderLight} vertical={false} />
               <XAxis dataKey="code" tick={{ fontSize: 11, fill: C.sub }} axisLine={{ stroke: C.border }} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: C.sub }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => `${Number(v).toFixed(2)} ‰`} contentStyle={{ fontSize: 12, borderRadius: 8, border: `1px solid ${C.border}` }} />
@@ -9069,7 +9381,8 @@ function StationDailyLedgerReport({ sites, movements, inventaires, truckAssignme
         const tSortieTerrainRaw = sumQty(dayMovsTruck, ["sortie"]); // flux total mesuré (vente + retour cuve confondus)
         const tRetourCuve = sumQty(dayMovsTruck, ["retour_cuve_camion"]);
         const tSortieTerrain = Math.max(0, tSortieTerrainRaw - tRetourCuve); // affichage : vente terrain nette
-        const tTheorique = tStockDebut + tChargement - tSortieTerrainRaw;
+        const tTransfert = sumDelta(dayMovsTruck, ["transfert_camion"]); // ± transfert entre camions
+      const tTheorique = tStockDebut + tChargement - tSortieTerrainRaw + tTransfert;
         const tInv = pickLatestInv(inventaires.filter((i) => i.siteId === truckId && (i.product || "gasoil") === "gasoil" && i.date === d));
         trucksStockDebut += tStockDebut;
         trucksTheorique += tTheorique;
@@ -9082,7 +9395,7 @@ function StationDailyLedgerReport({ sites, movements, inventaires, truckAssignme
           if (!truckEcartByTruck[truckId]) truckEcartByTruck[truckId] = { name: truck.name, sum: 0 };
           truckEcartByTruck[truckId].sum += tEcart;
         }
-        truckDetails.push({ truck, tSortieTerrain, tChargement, tRetourCuve, tTheorique, tJauge: tInv ? tInv.stockPhysique : null });
+        truckDetails.push({ truck, tSortieTerrain, tChargement, tRetourCuve, tTransfert, tTheorique, tJauge: tInv ? tInv.stockPhysique : null });
       }
 
       const stockDebutCombine = siteStockDebut + trucksStockDebut;
@@ -9506,6 +9819,74 @@ function TransfersReport({ sites, movements, truckAssignments }) {
   );
 }
 
+/* ---- Transferts entre camions laitiers : contrôle « envoyé » / « reçu » ---- */
+// Chaque camion saisit son côté du transfert (envoyé : stock −, reçu : stock +). Ce rapport rapproche les deux côtés
+// (même date, même couple de camions) et signale tout écart ou côté manquant, avant qu'il ne fausse le gain/perte d'un camion.
+function TruckTransfersReport({ sites, movements }) {
+  const [month, setMonth] = useState(currentMonth());
+  const monthStartD = `${month}-01`;
+  const monthEndD = (() => { const d = new Date(month + "-01"); d.setMonth(d.getMonth() + 1); d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; })();
+  const nom = (id) => sites.find((s) => s.id === id)?.name || id;
+  const lignesMap = {};
+  movements.filter((m) => m.type === "transfert_camion" && m.relatedSiteId && m.date >= monthStartD && m.date <= monthEndD).forEach((m) => {
+    const envoi = m.delta < 0; // ce camion envoie
+    const de = envoi ? m.siteId : m.relatedSiteId, vers = envoi ? m.relatedSiteId : m.siteId;
+    const key = `${m.date}|${de}|${vers}`;
+    if (!lignesMap[key]) lignesMap[key] = { date: m.date, de, vers, envoye: 0, recu: 0, aEnvoi: false, aRecu: false };
+    if (envoi) { lignesMap[key].envoye += m.quantity; lignesMap[key].aEnvoi = true; } else { lignesMap[key].recu += m.quantity; lignesMap[key].aRecu = true; }
+  });
+  const lignes = Object.values(lignesMap).map((l) => ({
+    ...l,
+    controle: !l.aEnvoi ? "Envoi non saisi" : !l.aRecu ? "Réception non saisie" : Math.abs(l.envoye - l.recu) < 0.5 ? "OK" : `Écart ${l.recu - l.envoye > 0 ? "+" : "−"}${fmt(Math.abs(l.recu - l.envoye))} L`,
+    ok: l.aEnvoi && l.aRecu && Math.abs(l.envoye - l.recu) < 0.5,
+  })).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const totalEnvoye = lignes.reduce((a, l) => a + l.envoye, 0), totalRecu = lignes.reduce((a, l) => a + l.recu, 0);
+  const aVerifier = lignes.filter((l) => !l.ok).length;
+  const doExcel = () => exportToExcel(`SOMIP_Transferts_camions_${month}.xlsx`, [{ name: "Transferts camions", rows: lignes.map((l) => ({ Date: l.date, "Camion donneur": nom(l.de), "Camion receveur": nom(l.vers), "Envoyé (L)": Math.round(l.envoye), "Reçu (L)": Math.round(l.recu), Contrôle: l.controle })) }]);
+  const doPdf = () => exportToPdf({
+    filename: `SOMIP_Transferts_camions_${month}.pdf`, title: "Transferts entre camions laitiers", period: `${PERIOD_TYPE_LABELS.mensuel} — ${month}`,
+    columns: ["Date", "Camion donneur", "Camion receveur", "Envoyé", "Reçu", "Contrôle"],
+    rows: lignes.map((l) => [l.date, nom(l.de), nom(l.vers), `${fmt(l.envoye)} L`, `${fmt(l.recu)} L`, l.controle]),
+    totalsRow: ["", "", "Total", `${fmt(totalEnvoye)} L`, `${fmt(totalRecu)} L`, aVerifier ? `${aVerifier} à vérifier` : "OK"],
+  });
+  return (
+    <div>
+      <div className="somip-no-print" style={{ marginBottom: 14 }}>
+        <Field label="Mois"><input type="month" className="somip-input" style={{ maxWidth: 200 }} value={month} onChange={(e) => setMonth(e.target.value)} /></Field>
+      </div>
+      <div className="somip-print-area somip-panel" style={{ padding: 18 }}>
+        <ReportHeader title="Transferts entre camions laitiers" period={`${PERIOD_TYPE_LABELS.mensuel} — ${month}`} />
+        <ReportToolbar onExcel={doExcel} onPdf={doPdf} onPrint={() => window.print()} />
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <StatCard label="Total envoyé" value={fmt(totalEnvoye)} unit="L" accent={C.orange} icon={Truck} />
+          <StatCard label="Total reçu" value={fmt(totalRecu)} unit="L" accent={C.success} icon={Truck} />
+          <StatCard label="Transferts à vérifier" value={String(aVerifier)} accent={aVerifier ? C.danger : C.success} icon={Truck} />
+        </div>
+        <p style={{ margin: "14px 0 0", fontSize: 12, color: C.sub }}>Chaque camion saisit son côté du transfert dans la Saisie journalière (« Envoyé à » ou « Reçu de »). Un transfert est conforme quand l'envoi et la réception existent le même jour et portent la même quantité ; sinon il fausse le gain/perte de l'un des deux camions.</p>
+        <div style={{ overflowX: "auto", marginTop: 16 }}>
+          <table className="somip-table" data-testid="tc-table">
+            <thead><tr><th>Date</th><th>Camion donneur</th><th>Camion receveur</th><th style={{ textAlign: "right" }}>Envoyé</th><th style={{ textAlign: "right" }}>Reçu</th><th>Contrôle</th></tr></thead>
+            <tbody>
+              {lignes.length === 0 && <EmptyRow colSpan={6} text="Aucun transfert entre camions ce mois-ci." />}
+              {lignes.map((l, i) => (
+                <tr key={i} data-testid={`tc-ligne-${i}`}>
+                  <td className="somip-mono">{l.date}</td><td style={{ fontWeight: 600 }}>{nom(l.de)}</td><td style={{ fontWeight: 600 }}>{nom(l.vers)}</td>
+                  <td className="somip-mono" style={{ textAlign: "right" }}>{l.aEnvoi ? `${fmt(l.envoye)} L` : "—"}</td>
+                  <td className="somip-mono" style={{ textAlign: "right" }}>{l.aRecu ? `${fmt(l.recu)} L` : "—"}</td>
+                  <td style={{ fontWeight: 700, color: l.ok ? C.success : C.danger }}>{l.ok ? "✔ OK" : `⚠ ${l.controle}`}</td>
+                </tr>
+              ))}
+              {lignes.length > 0 && (
+                <tr><td colSpan={3} style={{ fontWeight: 700 }}>Total</td><td className="somip-mono" style={{ textAlign: "right", fontWeight: 700 }}>{fmt(totalEnvoye)} L</td><td className="somip-mono" style={{ textAlign: "right", fontWeight: 700 }}>{fmt(totalRecu)} L</td><td></td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ---- Synthèse des retours cuve et chargements camions, avec recherche ---- */
 function RetoursChargementsReport({ sites, movements, assignedSiteIds }) {
   const monthStart = `${currentMonth()}-01`;
@@ -9621,16 +10002,16 @@ function DeliveryNotesReport({ sites, movements, assignedSiteIds, canManage, edi
   const hasVal = (v) => v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v));
   const fmtTemp = (v) => (hasVal(v) ? `${Number(v).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} °C` : "—");
   const fmtDens = (v) => (hasVal(v) ? Number(v).toLocaleString("fr-FR", { maximumFractionDigits: 4 }) : "—");
-  // Mesure prélevée sur site (saisie à la réception) / mesure de fin de journée (ancienne saisie, copiée du jour) / laquelle sert au calcul à 15°C.
-  const finJournee = (m) => (!aMesureSite(m) && (hasVal(m.temperatureC) || hasVal(m.densiteObservee)) ? `${fmtTemp(m.temperatureC)} · ${fmtDens(m.densiteObservee)}` : "—");
-  const mesureUtilisee = (m) => (aMesureSite(m) ? "Mesure site" : (hasVal(m.temperatureC) && hasVal(m.densiteObservee) && m.volumeCorrige15 ? "Fin de journée" : "—"));
+  // Mesure affichée et utilisée pour le 15°C : celle saisie AVEC le bon (prélevée sur site) quand elle existe ; sinon l'ANCIENNE température/densité
+  // enregistrée avec la réception (mesure du jour, valable à la fois pour les bons et les mouvements du jour), conservée telle quelle.
+  const mesureEff = (m) => (aMesureSite(m) ? { t: m.temperatureSite, d: m.densiteSite, origine: "site" } : (hasVal(m.temperatureC) || hasVal(m.densiteObservee)) ? { t: m.temperatureC, d: m.densiteObservee, origine: "ancienne" } : { t: undefined, d: undefined, origine: null });
+  const origineLabel = (m) => { const o = mesureEff(m).origine; return o === "site" ? "Saisie avec le bon" : o === "ancienne" ? "Ancienne saisie (mesure du jour)" : "—"; };
 
   const doExcel = () => exportToExcel(`SOMIP_Bons_Livraison.xlsx`, [{
     name: "Bons de livraison", rows: rows.map((m) => ({
       Date: m.date, Site: sites.find((s) => s.id === m.siteId)?.name || m.siteId, Produit: productLabel(m),
       "N° Bon": m.ref || "", "Quantité (L)": Math.round(m.quantity), "Quantité 15°C (L)": m.volumeCorrige15 ? Math.round(m.volumeCorrige15) : "",
-      "Température site (°C)": hasVal(m.temperatureSite) ? Number(m.temperatureSite) : "", "Densité site": hasVal(m.densiteSite) ? Number(m.densiteSite) : "",
-"Mesure de fin de journée (°C · densité)": finJournee(m) === "—" ? "" : finJournee(m), "Mesure utilisée pour le 15°C": mesureUtilisee(m), "Mesure site manquante": receptionSansMesureSite(m) ? "oui" : "",
+      "Température (°C)": hasVal(mesureEff(m).t) ? Number(mesureEff(m).t) : "", "Densité": hasVal(mesureEff(m).d) ? Number(mesureEff(m).d) : "", "Origine de la mesure": origineLabel(m), "Mesure site manquante": receptionSansMesureSite(m) ? "oui" : "",
     })),
   }]);
 
@@ -9638,11 +10019,11 @@ function DeliveryNotesReport({ sites, movements, assignedSiteIds, canManage, edi
     filename: "SOMIP_Bons_Livraison.pdf",
     title: "Registre des bons de livraison",
     period: start || end ? `Du ${start || "…"} au ${end || "…"}` : "Toutes les réceptions",
-    columns: ["Date", "Site", "Produit", "N° Bon", "Quantité", "Quantité 15°C", "Temp. site", "Densité site", "Fin de journée", "Utilisée 15°C"],
+    columns: ["Date", "Site", "Produit", "N° Bon", "Quantité", "Quantité 15°C", "Température", "Densité", "Mesure"],
     rows: rows.map((m) => [
       m.date, sites.find((s) => s.id === m.siteId)?.name || m.siteId, productLabel(m),
       m.ref || "—", `+${fmt(m.quantity)} L`, m.volumeCorrige15 ? `${fmt(m.volumeCorrige15)} L` : "—",
-      fmtTemp(m.temperatureSite), fmtDens(m.densiteSite), finJournee(m), `${mesureUtilisee(m)}${receptionSansMesureSite(m) ? " (mesure site manquante)" : ""}`,
+      fmtTemp(mesureEff(m).t), fmtDens(mesureEff(m).d), `${origineLabel(m)}${receptionSansMesureSite(m) ? " — mesure site manquante" : ""}`,
     ]),
   });
 
@@ -9664,9 +10045,9 @@ function DeliveryNotesReport({ sites, movements, assignedSiteIds, canManage, edi
         <ReportToolbar onExcel={doExcel} onPdf={doPdf} onPrint={() => window.print()} />
         <div style={{ overflowX: "auto" }}>
           <table className="somip-table">
-            <thead><tr><th>Date</th><th>Site</th><th>Produit</th><th>N° Bon</th><th style={{ textAlign: "right" }}>Quantité</th><th style={{ textAlign: "right" }}>Quantité 15°C</th><th style={{ textAlign: "right" }}>Température site</th><th style={{ textAlign: "right" }}>Densité site</th><th>Mesure de fin de journée</th><th>Utilisée pour le 15°C</th>{canManage && <th className="somip-no-print" />}</tr></thead>
+            <thead><tr><th>Date</th><th>Site</th><th>Produit</th><th>N° Bon</th><th style={{ textAlign: "right" }}>Quantité</th><th style={{ textAlign: "right" }}>Quantité 15°C</th><th style={{ textAlign: "right" }}>Température</th><th style={{ textAlign: "right" }}>Densité</th><th>Mesure</th>{canManage && <th className="somip-no-print" />}</tr></thead>
             <tbody>
-              {rows.length === 0 && <EmptyRow colSpan={canManage ? 11 : 10} text="Aucune réception trouvée." />}
+              {rows.length === 0 && <EmptyRow colSpan={canManage ? 10 : 9} text="Aucune réception trouvée." />}
               {rows.map((m) => {
                 // Température et densité n'existent que pour le gasoil (pas pour les lubrifiants).
                 const editable = canManage && !!editMovementTempDensite && (m.product || "gasoil") === "gasoil";
@@ -9680,21 +10061,20 @@ function DeliveryNotesReport({ sites, movements, assignedSiteIds, canManage, edi
                   <td>{productLabel(m)}</td>
                   <td className="somip-mono" style={{ fontWeight: 700, color: C.blue }}>{m.ref || "—"}</td>
                   <td className="somip-mono" style={{ textAlign: "right", color: C.success, fontWeight: 600 }}>+{fmt(m.quantity)} L</td>
-                  <td className="somip-mono" style={{ textAlign: "right", color: C.sub }}>{m.volumeCorrige15 ? `${fmt(m.volumeCorrige15)} L` : "—"}</td>
+                  <td className="somip-mono" style={{ textAlign: "right", color: C.sub }} data-testid={`bl-q15-${m.id}`}>{m.volumeCorrige15 ? `${fmt(m.volumeCorrige15)} L` : "—"}</td>
 <td className="somip-mono" style={{ textAlign: "right" }} data-testid={`bl-temp-${m.id}`}>
 {editing
 ? <input type="number" step="0.1" className="somip-input somip-no-print" style={{ width: 80, padding: "4px 6px", fontSize: 12, textAlign: "right" }} placeholder="°C site" value={form.temperatureC} onChange={(e) => setForm({ ...form, temperatureC: e.target.value })} />
-: fmtTemp(m.temperatureSite)}
+: fmtTemp(mesureEff(m).t)}
 </td>
 <td className="somip-mono" style={{ textAlign: "right" }} data-testid={`bl-dens-${m.id}`}>
 {editing
 ? <input type="number" step="0.1" className="somip-input somip-no-print" style={{ width: 110, padding: "4px 6px", fontSize: 12, textAlign: "right" }} placeholder="kg/m³ site" value={form.densiteObservee} onChange={(e) => setForm({ ...form, densiteObservee: e.target.value })} />
-: fmtDens(m.densiteSite)}
+: fmtDens(mesureEff(m).d)}
 {editing && densOutOfRange && <span className="somip-no-print" style={{ display: "block", fontSize: 10.5, color: C.warning, fontWeight: 600 }}>Hors plage ({VCF_MIN_DENSITY}–{VCF_MAX_DENSITY} kg/m³) : pas de correction à 15°C</span>}
 {editing && avertissementsMesureSite(form.temperatureC, form.densiteObservee).map((w, k) => <span key={k} className="somip-no-print" style={{ display: "block", fontSize: 10.5, color: C.warning, fontWeight: 600, maxWidth: 220, whiteSpace: "normal", textAlign: "right" }}>⚠ {w}</span>)}
 </td>
-<td className="somip-mono" style={{ color: C.sub, fontSize: 11.5 }} data-testid={`bl-fin-${m.id}`}>{finJournee(m)}</td>
-<td style={{ fontSize: 11.5 }} data-testid={`bl-mesure-${m.id}`}>{mesureUtilisee(m)}{receptionSansMesureSite(m) && <> <PastilleMesureManquante /></>}</td>
+<td style={{ fontSize: 11.5 }} data-testid={`bl-mesure-${m.id}`}>{origineLabel(m)}{receptionSansMesureSite(m) && <> <PastilleMesureManquante /></>}</td>
                   {canManage && (
                     <td className="somip-no-print" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                       {editing && (
@@ -9717,7 +10097,7 @@ function DeliveryNotesReport({ sites, movements, assignedSiteIds, canManage, edi
           </table>
         </div>
         <p style={{ marginTop: 14, fontSize: 11, color: C.sub }}>
-          {rows.length} bon(s) listé(s) — réceptions des sites uniquement (les camions n'ont pas de bon de livraison). « Mesure site » : température et densité prélevées sur site à chaque réception ; elles servent au calcul de la quantité à 15°C. « Fin de journée » : ancienne mesure du jour (réceptions saisies avant cette règle), utilisée seulement à défaut de mesure site. Une pastille orange signale un bon sans mesure site : il reste valable.{canManage && " Pour compléter ou corriger la mesure site, utilise le crayon à droite de la ligne : la quantité à 15°C est recalculée."}
+          {rows.length} bon(s) listé(s) — réceptions des sites uniquement (les camions n'ont pas de bon de livraison). Température et densité : celles prélevées sur site et saisies avec le bon quand elles existent (« Saisie avec le bon »), sinon l'ancienne température/densité enregistrée avec la réception (« Ancienne saisie »), conservée telle quelle ; elles servent au calcul de la quantité à 15°C. Une pastille orange signale un bon sans mesure saisie avec le bon : il reste valable.{canManage && " Pour compléter ou corriger la mesure site, utilise le crayon à droite de la ligne : la quantité à 15°C est recalculée."}
         </p>
       </div>
     </div>
