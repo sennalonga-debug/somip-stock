@@ -136,6 +136,8 @@ const TYPE_META = {
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
+// Dernier jour du mois d'une date "AAAA-MM-JJ" (ex. 2026-11-15 → 2026-11-30).
+const lastDayOfMonthStr = (d) => { const [y, m] = String(d || todayStr()).split("-").map(Number); return `${y}-${String(m).padStart(2, "0")}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; };
 
 // ---- Saisie hors-connexion : file d'attente locale, synchronisée dès le retour du réseau ----
 const OFFLINE_QUEUE_KEY = "somip_offline_queue_v1";
@@ -1220,8 +1222,7 @@ async function exportInventaireOfficielToPdf(inv, site, productStocks, extra) {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7);
       doc.setTextColor(110, 120, 130);
-      const dateLabel = slot.at ? new Date(slot.at).toLocaleDateString("fr-FR") : "";
-      doc.text(`${slot.by || ""}${dateLabel ? " — " + dateLabel : ""}`, x + sigW / 2, sigY + 82, { align: "center" });
+      if (slot.by) doc.text(String(slot.by), x + sigW / 2, sigY + 82, { align: "center" });
     } else {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
@@ -1485,8 +1486,7 @@ async function exportInventaireOfficielLubCombinedPdf(records, site, productStoc
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7);
       doc.setTextColor(110, 120, 130);
-      const dateLabel = slot.at ? new Date(slot.at).toLocaleDateString("fr-FR") : "";
-      doc.text(`${slot.by || ""}${dateLabel ? " — " + dateLabel : ""}`, x + sigW / 2, sigY + 82, { align: "center" });
+      if (slot.by) doc.text(String(slot.by), x + sigW / 2, sigY + 82, { align: "center" });
     } else {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
@@ -2657,8 +2657,11 @@ function AuthScreen({ mode = "dark", onToggleTheme }) {
         .somip-auth-right { flex: 1 1 52%; position: relative; overflow: hidden; margin: 18px 18px 18px 0; border-radius: 8px; }
         .somip-auth-mobile-tagline { display: none; }
         @media (max-width: 860px) {
-          .somip-auth-right { display: none !important; }
-          .somip-auth-mobile-tagline { display: block !important; }
+          .somip-auth-root { flex-direction: column; }
+          .somip-auth-right { order: -1; flex: 0 0 200px !important; height: 200px; margin: 0 !important; border-radius: 0 !important; }
+          .somip-auth-right .somip-auth-caption { padding: 16px 20px !important; }
+          .somip-auth-right .somip-auth-caption > div:first-child { font-size: 17px !important; }
+          .somip-auth-left { flex: 1 1 auto; justify-content: flex-start; padding: 22px 16px; }
         }
       `}</style>
 
@@ -2680,7 +2683,7 @@ function AuthScreen({ mode = "dark", onToggleTheme }) {
                 <Fuel size={32} color={ACCENT_INK} />
               </div>
             )}
-            <div className="somip-auth-mobile-tagline" style={{ fontSize: 12, color: T.sub, marginTop: 8 }}>SOMIP SARL — La technologie des fluides</div>
+            
           </div>
 
           <h1 style={{ fontSize: 24, fontWeight: 800, color: T.ink, textAlign: "center", margin: "0 0 4px" }}>Bienvenue</h1>
@@ -2758,12 +2761,12 @@ function AuthScreen({ mode = "dark", onToggleTheme }) {
 
       <div className="somip-auth-right" style={{
         background: bgUrl
-          ? `url(${bgUrl}) center/cover no-repeat`
+          ? `url("${bgUrl}") center/cover no-repeat`
           : `linear-gradient(155deg, #16293F 0%, #07111D 100%)`,
       }}>
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(0deg, rgba(10,16,24,0.82) 0%, rgba(10,16,24,0.15) 45%, rgba(10,16,24,0) 65%)" }} />
         <div style={{ position: "absolute", top: 0, left: 0, right: 0, background: "repeating-linear-gradient(135deg, #F2C200 0 10px, #111 10px 20px)", height: 7 }} />
-        <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "40px 44px" }}>
+        <div className="somip-auth-caption" style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "40px 44px" }}>
           <div style={{ fontSize: 24, fontWeight: 800, color: "#fff", lineHeight: 1.3 }}>SOMIP SARL — La technologie des fluides</div>
           <div style={{ fontSize: 14, color: "rgba(255,255,255,0.88)", marginTop: 8 }}>Gestion du stock de gasoil — Zone Sud-Est, Gabon</div>
           <div style={{ fontSize: 12, color: "rgba(255,255,255,0.65)", marginTop: 14 }}>Représentée par Ernest MAYENI</div>
@@ -3516,12 +3519,12 @@ export default function App() {
     setInventairesOfficiels((prev) => prev.filter((i) => i.id !== inv.id));
     flash("Inventaire officiel supprimé.");
   });
-  const signInventaireOfficiel = (inv, role, dataUrl) => withSync(async () => {
+  const signInventaireOfficiel = (inv, role, dataUrl, signataire) => withSync(async () => {
     const file = dataUrlToFile(dataUrl, `signature-${role}.png`);
     const [url] = await uploadPhotos([file], `signatures/${inv.id}`);
     const col = role === "somip" ? "signature_somip" : role === "operateur" ? "signature_operateur" : "signature_total";
     const nowIso = new Date().toISOString();
-    const patch = { [`${col}_url`]: url, [`${col}_by`]: currentUserName, [`${col}_at`]: nowIso };
+    const patch = { [`${col}_url`]: url, [`${col}_by`]: (signataire || "").trim() || null, [`${col}_at`]: nowIso };
     const { data, error } = await supabase.from("inventaires_officiels").update(patch).eq("id", inv.id).select().maybeSingle();
     if (error) throw error;
     if (!data) throw new Error("La signature n'a pas pu être confirmée par le serveur — réessaie.");
@@ -7731,6 +7734,7 @@ function InventaireOfficielTab({ movements, inventaires, allSites, truckAssignme
   const [filterSite, setFilterSite] = useState("all");
   const [signingId, setSigningId] = useState(null);
   const [signingRole, setSigningRole] = useState(null);
+  const [signName, setSignName] = useState("");
   // Modification (Superviseur) : editingId = l'inventaire en cours de correction, editingProduit
   // = son produit d'origine (pour savoir, côté lubrifiants, QUEL bloc des 4 représente cette
   // modification). editLoadingRef évite que le changement de site déclenché par "Modifier"
@@ -7944,6 +7948,30 @@ function InventaireOfficielTab({ movements, inventaires, allSites, truckAssignme
             </h3>
             {editingId && <button className="somip-btn somip-btn-ghost" style={{ fontSize: 11.5, padding: "4px 10px" }} onClick={cancelEdit}><X size={12} /> Annuler</button>}
           </div>
+          {(() => {
+            const fin = lastDayOfMonthStr(todayStr());
+            const aujourdhui = todayStr();
+            const joursRestants = Math.round((new Date(fin) - new Date(aujourdhui)) / 86400000);
+            const manquants = [];
+            fixedSites.forEach((st) => {
+              const has = (prod) => inventairesOfficiels.some((i) => i.siteId === st.id && i.date === fin && i.type === "mensuel" && (prod === "gasoil" ? (!i.produit || i.produit === "gasoil") : (i.produit && i.produit !== "gasoil")));
+              if (!has("gasoil")) manquants.push(`${st.name} (gasoil)`);
+              if (LUBRICANT_SITE_IDS.includes(st.id) && !has("lub")) manquants.push(`${st.name} (lubrifiants)`);
+            });
+            return (
+              <div style={{ marginBottom: 10 }}>
+                <button className="somip-btn somip-btn-primary" style={{ width: "100%", justifyContent: "center", fontSize: 12.5 }} data-testid="fin-de-mois"
+                  onClick={() => { setType("mensuel"); setDate(fin); }}>
+                  <Plus size={14} /> Inventaire fin de mois — {fin.split("-").reverse().join("/")}
+                </button>
+                {joursRestants <= 2 && manquants.length > 0 && (
+                  <p style={{ margin: "8px 0 0", fontSize: 12, color: C.warning, fontWeight: 600 }}>
+                    {joursRestants <= 0 ? "Dernier jour du mois : " : `Fin de mois dans ${joursRestants} jour${joursRestants > 1 ? "s" : ""} : `}inventaire à saisir et à signer pour {manquants.join(", ")}.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
           <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
             <button className={`somip-tab ${type === "mensuel" ? "active" : ""}`} style={{ flex: 1, textAlign: "center", fontSize: 12.5 }} onClick={() => setType("mensuel")}>Mensuel</button>
             <button className={`somip-tab ${type === "inopine" ? "active" : ""}`} style={{ flex: 1, textAlign: "center", fontSize: 12.5 }} onClick={() => setType("inopine")}>Inopiné</button>
@@ -8275,13 +8303,16 @@ function InventaireOfficielTab({ movements, inventaires, allSites, truckAssignme
                     {slot.url ? (
                       <>
                         <img src={slot.url} alt="" style={{ maxWidth: "100%", height: 60, objectFit: "contain", border: `1px solid ${C.border}`, borderRadius: 6, background: "#fff" }} />
-                        <p style={{ margin: "6px 0 0", fontSize: 11, color: C.sub }}>Signé par {slot.by || "—"}{slot.at ? ` le ${new Date(slot.at).toLocaleString("fr-FR")}` : ""}</p>
+                        {slot.by && <p style={{ margin: "6px 0 0", fontSize: 11, color: "#4B5E73" }}>{slot.by}</p>}
                       </>
                     ) : slot.can && signingRole === slot.role ? (
-                      <SignaturePad
-                        onSave={(dataUrl) => { signInventaireOfficiel(inv, slot.role, dataUrl); setSigningRole(null); }}
-                        onCancel={() => setSigningRole(null)}
-                      />
+                      <>
+                        <input className="somip-input" value={signName} onChange={(e) => setSignName(e.target.value)} placeholder="Nom du signataire (à écrire)" style={{ marginBottom: 8 }} data-testid="sign-name" />
+                        <SignaturePad
+                          onSave={(dataUrl) => { signInventaireOfficiel(inv, slot.role, dataUrl, signName); setSigningRole(null); setSignName(""); }}
+                          onCancel={() => setSigningRole(null)}
+                        />
+                      </>
                     ) : slot.can ? (
                       <button className="somip-btn somip-btn-primary" style={{ fontSize: 12 }} onClick={() => setSigningRole(slot.role)}>Signer</button>
                     ) : (
@@ -10606,3 +10637,4 @@ function HistoryView({ audit }) {
     </div>
   );
 }
+
