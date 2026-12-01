@@ -191,16 +191,15 @@ export function totauxDecades(decadesCalculees) {
 }
 
 // POUR INFORMATION (jamais compté) : ce que l'application a déjà enregistré pour ce site, par décade —
-// transferts directs entre sites (« transfert » : envoyé = delta négatif, reçu = delta positif) et chargements
-// de camions laitiers (« sortie_camion »). Sert à comparer avec ce que l'on saisit.
+// transferts directs entre sites (« transfert » : envoyé = delta négatif, reçu = delta positif).
+// Les chargements de camions laitiers ne font pas partie du bilan matières : ils sont ignorés. Sert à comparer avec ce que l'on saisit.
 export function transfertsParDecade(movements, siteId, periodKey) {
   return decadesDuMois(periodKey).map((d) => {
     const dans = (m) => m.siteId === siteId && estGasoil(m) && m.date >= d.debut && m.date <= d.fin;
     const tr = movements.filter((m) => m.type === "transfert" && dans(m));
     const env = tr.filter((m) => (m.delta || 0) < 0), rec = tr.filter((m) => (m.delta || 0) > 0);
-    const ch = movements.filter((m) => m.type === "sortie_camion" && dans(m));
     const somme = (a) => a.reduce((s, m) => s + Math.abs(m.quantity || 0), 0);
-    return { n: d.n, debut: d.debut, fin: d.fin, envoyes: somme(env), nbEnvoyes: env.length, recus: somme(rec), nbRecus: rec.length, chargements: somme(ch), nbChargements: ch.length };
+    return { n: d.n, debut: d.debut, fin: d.fin, envoyes: somme(env), nbEnvoyes: env.length, recus: somme(rec), nbRecus: rec.length };
   });
 }
 

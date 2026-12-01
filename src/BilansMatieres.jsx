@@ -463,7 +463,7 @@ const VentesGrille = forwardRef(function VentesGrille({ bilan, editable, userNam
 //   « Envoyés » (à un autre site) sortent du stock ; « Reçus » (d'un autre site) y entrent. Le site concerné n'est pas saisi.
 //   Aucune température ni conversion à 15 °C : seules les ventes sont converties (onglet Ventes journalières).
 //   Les deux champs sont facultatifs ; une décade vide est ignorée. Enregistrement : seules les décades modifiées.
-//   Pour information (jamais compté) : ce que l'application a déjà enregistré (transferts entre sites, chargements de camions).
+//   Pour information (jamais compté) : ce que l'application a déjà enregistré (transferts entre sites ; les camions laitiers n'entrent pas dans le bilan).
 // ---------------------------------------------------------------------
 const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editable, userName, siteName, sites = [], addMovement, movements, setMsg, onDirty, onStats, onSaved, appendAudit, flash }, ref) {
   const decades = useMemo(() => decadesDuMois(bilan.period_key), [bilan.period_key]);
@@ -590,8 +590,7 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
   if (loading) return <p className="sap-muted" data-testid="tr-chargement">Chargement des transferts du mois…</p>;
   const fmtInfo = (x) => {
     const a = x.nbEnvoyes || x.nbRecus ? `Envoyés : ${fmtL(x.envoyes)} L (${x.nbEnvoyes}) · Reçus : ${fmtL(x.recus)} L (${x.nbRecus})` : null;
-    const b = x.nbChargements ? `Chargements camions : ${fmtL(x.chargements)} L (${x.nbChargements})` : null;
-    return [a, b].filter(Boolean).join(" — ") || "—";
+    return a || "—";
   };
   return (
     <div>
@@ -631,7 +630,6 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
                   <td className="sap-mark" title={err ? c.erreur : ""} data-testid={`tr-${d.n}-mark`}>{err ? <span className="sap-msg-err">✖</span> : ""}</td>
                   <td className="sap-d sap-muted" style={{ whiteSpace: "normal" }} data-testid={`tr-${d.n}-info`}>
                     {auto[i].details.length ? auto[i].details.map((x, k) => <div key={k}>{x.sens === "envoye" ? "→ vers" : "← de"} <b>{nomSite(x.autre)}</b> : {fmtL(x.quantity)} L <span style={{ opacity: 0.7 }}>({fmtJour(x.date).slice(0, 5)})</span></div>) : "—"}
-                    {info[i].nbChargements ? <div>Chargements camions : {fmtL(info[i].chargements)} L ({info[i].nbChargements})</div> : null}
                     {saved[d.n] && editable && (saved[d.n].envoyes !== auto[i].envoyes || saved[d.n].recus !== auto[i].recus) && (auto[i].envoyes > 0 || auto[i].recus > 0 || saved[d.n]) && (
                       <div style={{ color: "#C2500A", marginTop: 4 }}>Calcul automatique : envoyés {fmtL(auto[i].envoyes)} · reçus {fmtL(auto[i].recus)} L <button type="button" className="sap-btn" style={{ marginLeft: 6 }} data-testid={`tr-${d.n}-appliquer`} onClick={() => appliquerAuto(d.n)}>Appliquer</button></div>
                     )}
