@@ -10854,4 +10854,3 @@ function HistoryView({ audit }) {
     </div>
   );
 }
-
