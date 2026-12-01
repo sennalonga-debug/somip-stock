@@ -205,6 +205,51 @@ export function transfertsParDecade(movements, siteId, periodKey) {
 }
 
 // ---------------------------------------------------------------------
+// Transferts ENTRE SITES, avec le site de destination (calcul automatique chez celui qui reçoit)
+//   Un transfert est enregistré sur le site qui ENVOIE (mouvement « transfert », quantité sortante, site lié = destination)
+//   et/ou sur le site qui REÇOIT (quantité entrante, site lié = expéditeur). Pour ne jamais compter deux fois le même
+//   transfert, les saisies des deux côtés sont rapprochées : même date, même expéditeur, même destinataire, même volume.
+//   → un transfert saisi d'un seul côté compte quand même pour les DEUX sites ; saisi des deux côtés, il compte une fois.
+//   Volumes AMBIANTS. Renvoie une liste triée par date : { date, from, to, quantity, saisiEnvoi, saisiReception, ids }.
+// ---------------------------------------------------------------------
+export function transfertsEntreSites(movements, periodKey) {
+  const groupes = new Map();
+  for (const m of movements || []) {
+    if (m.type !== "transfert" || !m.relatedSiteId || !estGasoil(m)) continue;
+    if (periodKey && !String(m.date).startsWith(`${periodKey}-`)) continue;
+    const q = Math.abs(Number(m.quantity) || Math.abs(Number(m.delta) || 0));
+    if (!q) continue;
+    const envoi = (Number(m.delta) || 0) < 0;
+    const from = envoi ? m.siteId : m.relatedSiteId, to = envoi ? m.relatedSiteId : m.siteId;
+    const k = `${m.date}|${from}|${to}|${q}`;
+    const g = groupes.get(k) || { date: m.date, from, to, quantity: q, envoyes: [], recus: [] };
+    (envoi ? g.envoyes : g.recus).push(m);
+    groupes.set(k, g);
+  }
+  const out = [];
+  for (const g of groupes.values()) {
+    const n = Math.max(g.envoyes.length, g.recus.length);
+    for (let i = 0; i < n; i++) {
+      out.push({ date: g.date, from: g.from, to: g.to, quantity: g.quantity, saisiEnvoi: i < g.envoyes.length, saisiReception: i < g.recus.length,
+        ids: [g.envoyes[i]?.id, g.recus[i]?.id].filter(Boolean) });
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+// Par décade, pour UN site : volumes envoyés / reçus (déduits des transferts rapprochés) + détail avec le site en face.
+export function transfertsDecadesAuto(transferts, siteId, periodKey) {
+  return decadesDuMois(periodKey).map((d) => {
+    const dansD = transferts.filter((t) => t.date >= d.debut && t.date <= d.fin);
+    const env = dansD.filter((t) => t.from === siteId), rec = dansD.filter((t) => t.to === siteId);
+    const somme = (a) => a.reduce((x, t) => x + t.quantity, 0);
+    return { n: d.n, envoyes: somme(env), recus: somme(rec),
+      details: [...env.map((t) => ({ sens: "envoye", autre: t.to, date: t.date, quantity: t.quantity })), ...rec.map((t) => ({ sens: "recu", autre: t.from, date: t.date, quantity: t.quantity }))]
+        .sort((a, b) => (a.date < b.date ? -1 : 1)) };
+  });
+}
+
+// ---------------------------------------------------------------------
 // Vérification du bilan (bouton « Vérifier » et contrôle avant « Valider »)
 //   Un message = { niveau: "erreur" | "avert", texte, cible } ; cible = { onglet, champ } désigne la cellule à atteindre
 //   en cliquant sur le message (champ = identifiant de la cellule), ou null.
