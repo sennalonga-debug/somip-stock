@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
+import { transfertsEntreSites, decadesDuMois, lignePresentation } from "./bilanCalc.js";
 import {
   LayoutDashboard, Factory, ArrowDownCircle, ArrowUpCircle, ClipboardList,
   Truck, AlertTriangle, Plus, X, Trash2, Pencil, Fuel, RotateCcw, Check,
@@ -4314,7 +4315,7 @@ export default function App() {
           {view === "saisie" && <DailyEntryView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} siteMeters={siteMeters} saveProductStock={saveProductStock} addMovement={addMovement} addInventaire={addInventaire} deleteMovement={deleteMovement} editMovementTempDensite={editMovementTempDensite} deleteInventaire={deleteInventaire} refreshSiteDate={refreshSiteDate} settings={settings} canWrite={perms.canWrite} canManage={perms.canManage} assignedSiteIds={profile?.assignedSiteIds} truckAssignments={truckAssignments} />}
           {(view === "inventaires" || (view === "inventaire_fin_mois" && perms.canInventaireOfficiel)) && <InventairesView key={view} initialTab={view === "inventaire_fin_mois" ? "officiel" : undefined} finMois={view === "inventaire_fin_mois"} sites={sites} inventaires={inventaires} movements={movements} truckAssignments={truckAssignments} stockOf={stockOf} stockOf15={stockOf15} addInventaire={addInventaire} addMovement={addMovement} deleteInventaire={deleteInventaire} settings={settings} updateSettings={updateSettings} canWrite={perms.canWrite} canManage={perms.canManage} canInventaireOfficiel={perms.canInventaireOfficiel} inventairesOfficiels={inventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={perms.canSignSomip} canSignOperateur={perms.canSignOperateur} canSignTotal={perms.canSignTotal} isTotalEnergiesOnly={perms.isTotalEnergiesOnly} productStocks={productStocks} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "vcf" && <VcfView />}
-          {view.startsWith("doc_") && <DocumentsPage key={view} page={view} sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} truckAssignments={truckAssignments} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} editMovementTempDensite={editMovementTempDensite} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={settings.objectifFreinte} presenterName={currentUserName} appendAudit={appendAudit} flash={flash} />}
+          {view.startsWith("doc_") && <DocumentsPage key={view} page={view} sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} truckAssignments={truckAssignments} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} editMovementTempDensite={editMovementTempDensite} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={settings.objectifFreinte} presenterName={currentUserName} appendAudit={appendAudit} flash={flash} addMovement={addMovement} />}
           {view === "rapports" && <ReportsView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} truckAssignments={truckAssignments} settings={settings} stockOf={stockOf} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "utilisateurs" && perms.canManage && <UsersView isAdmin={isAdmin} toggleUserAdmin={toggleUserAdmin} profiles={profiles} updateUserRole={updateUserRole} updateUserSites={updateUserSites} toggleUserActive={toggleUserActive} sites={sites} session={session} />}
           {view === "personnalisation" && perms.canManage && <BrandingView settings={settings} updateTheme={updateTheme} />}
@@ -8416,7 +8417,7 @@ function VcfView() {
 /* même contenu, les mêmes filtres et les mêmes exports partout.          */
 /* ------------------------------------------------------------------ */
 function renderReportTab(tab, ctx) {
-  const { sites, movements, inventaires, productStocks, truckAssignments, canManage, isSiteRestricted, assignedSiteIds, editMovementTempDensite, bilanPresentations, bilanPresStatus, saveBilanPresentation, objectifFreinte, presenterName, appendAudit, flash } = ctx;
+  const { sites, movements, inventaires, productStocks, truckAssignments, canManage, isSiteRestricted, assignedSiteIds, editMovementTempDensite, bilanPresentations, bilanPresStatus, saveBilanPresentation, objectifFreinte, presenterName, appendAudit, flash, addMovement } = ctx;
   // Déjà filtré en amont (la page Rapports est ouverte à tous sauf les comptes TotalEnergies,
   // et "Documents & suivis" a son propre contrôle par page) — cette barrière ne doit donc pas
   // exclure en plus un compte Lecture seule sans site attribué, qui doit tout voir comme un
@@ -8430,8 +8431,10 @@ function renderReportTab(tab, ctx) {
     case "exposition_comilog": return canManage ? <ExpositionComilogReport sites={sites} movements={movements} inventaires={inventaires} truckAssignments={truckAssignments} productStocks={productStocks} /> : null;
     case "bons": return canSee ? <DeliveryNotesReport sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} canManage={canManage} editMovementTempDensite={editMovementTempDensite} /> : null;
     case "bilansap": return canSee ? <BilansMatieresSap sites={sites} movements={movements} canManage={canManage} canEdit={!!(canManage || isSiteRestricted)} assignedSiteIds={assignedSiteIds} userName={presenterName} appendAudit={appendAudit} flash={flash}
-      exportToExcel={exportToExcel} exportToPdf={exportToPdf} PresentationPanel={BilanPresentationPanel} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={objectifFreinte} /> : null;
+      exportToExcel={exportToExcel} exportToPdf={exportToPdf} PresentationPanel={BilanPresentationPanel} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={objectifFreinte} addMovement={addMovement} /> : null;
     case "ecart_mensuel": return canSee ? <EcartMensuelReport sites={sites} movements={movements} inventaires={inventaires} assignedSiteIds={assignedSiteIds} /> : null;
+    case "synthese_reseau_freinte": return canSee ? <SyntheseReseauFreinte sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} objectifFreinte={objectifFreinte} /> : null;
+    case "transferts_site_recap": return canSee ? <SiteTransfersRecap sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} /> : null;
     case "transferts": return canSee ? <TransfersReport sites={sites} movements={movements} truckAssignments={truckAssignments} /> : null;
     case "transferts_camions": return canSee ? <TruckTransfersReport sites={sites} movements={movements} /> : null;
     case "retours_chargements": return canSee ? <RetoursChargementsReport sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} /> : null;
@@ -8454,11 +8457,11 @@ const DOC_PAGES = {
   },
   doc_transferts: {
     label: "Transferts", icon: Truck, allowed: ({ canManage, isSiteRestricted }) => canManage || isSiteRestricted,
-    tabs: [{ id: "transferts", label: "Transferts entre sites" }, { id: "transferts_camions", label: "Transferts entre camions" }, { id: "retours_chargements", label: "Retours cuve & Chargements" }],
+    tabs: [{ id: "transferts_site_recap", label: "Récapitulatif site → site" }, { id: "transferts", label: "Transferts entre sites" }, { id: "transferts_camions", label: "Transferts entre camions" }, { id: "retours_chargements", label: "Retours cuve & Chargements" }],
   },
   doc_bilan_sap: {
     label: "Bilan matières", icon: Factory, allowed: ({ canManage, isSiteRestricted }) => canManage || isSiteRestricted,
-    tabs: [{ id: "bilansap", label: "Bilan matières" }],
+    tabs: [{ id: "bilansap", label: "Bilan matières" }, { id: "synthese_reseau_freinte", label: "Synthèse réseau — freinte" }],
   },
   doc_lubrifiants: {
     label: "Lubrifiants", icon: Fuel, allowed: () => true,
@@ -9768,6 +9771,219 @@ function EcartMensuelReport({ sites, movements, inventaires, assignedSiteIds }) 
 }
 
 /* ---- Transferts entre sites (ex-Tableau de bord) ---- */
+/* ---- Synthèse réseau — freinte : tous les sites côte à côte + total réseau, à partir des Bilans matières du mois ----
+   Même calcul que le Bilan matières : écart = stock physique − stock théorique ; freinte (‰) = écart / ventes × 1000. Lecture seule. */
+function SyntheseReseauFreinte({ sites, movements, assignedSiteIds, objectifFreinte }) {
+  const d0 = new Date(); const dp = new Date(d0.getFullYear(), d0.getMonth() - 1, 1);
+  const [month, setMonth] = useState(`${dp.getFullYear()}-${pad2(dp.getMonth() + 1)}`);
+  const [etat, setEtat] = useState({ loading: true, erreur: null, bilans: [], precs: [] });
+  const objectif = Number(objectifFreinte) > 0 ? Number(objectifFreinte) : 3;
+  const fixes = useMemo(() => sites.filter((x) => !x.isMobile && x.active !== false && (!(assignedSiteIds || []).length || assignedSiteIds.includes(x.id))), [sites, assignedSiteIds]);
+  useEffect(() => {
+    let off = false;
+    setEtat((e) => ({ ...e, loading: true, erreur: null }));
+    (async () => {
+      try {
+        const [y, m] = month.split("-").map(Number);
+        const prevKey = m === 1 ? `${y - 1}-12` : `${y}-${pad2(m - 1)}`;
+        const cols = "id, site_id, period_key, statut, stock_debut15, stock_fin15, stock_fin_ambiant, reception15, ventes15, transferts15";
+        const [cur, prev] = await Promise.all([
+          supabase.from("bilan_matieres").select(cols).eq("period_type", "mensuel").eq("period_key", month),
+          supabase.from("bilan_matieres").select("id, site_id, statut, stock_fin15, stock_fin_ambiant").eq("period_type", "mensuel").eq("period_key", prevKey),
+        ]);
+        if (cur.error) throw cur.error;
+        if (!off) setEtat({ loading: false, erreur: null, bilans: cur.data || [], precs: prev.error ? [] : (prev.data || []) });
+      } catch (e) { if (!off) setEtat({ loading: false, erreur: e?.message || "Chargement impossible", bilans: [], precs: [] }); }
+    })();
+    return () => { off = true; };
+  }, [month]);
+
+  const lignes = useMemo(() => fixes.map((x) => {
+    const l = lignePresentation({ site: x, bilan: etat.bilans.find((b) => b.site_id === x.id) || null, prec: etat.precs.find((b) => b.site_id === x.id) || null, movements });
+    if (l.etat !== "ok") return { site: x, etat: l.etat };
+    const v = l.ligne.ventes15, ecart = l.ligne.ecart;
+    const taux = v > 0 ? (ecart / v) * 1000 : null;
+    const statut = taux === null ? "na" : Math.abs(taux) <= objectif ? "ok" : Math.abs(taux) <= objectif * 1.5 ? "surveiller" : "hors";
+    return { site: x, etat: "ok", bilanStatut: l.statut, ventes: v, theo: l.ligne.stockTheorique, phys: l.ligne.stockFin15, ecart, taux, statut };
+  }), [fixes, etat, movements, objectif]);
+  const ok = lignes.filter((l) => l.etat === "ok");
+  const sV = ok.reduce((a, l) => a + l.ventes, 0), sE = ok.reduce((a, l) => a + l.ecart, 0);
+  const tauxReseau = sV > 0 ? (sE / sV) * 1000 : null;
+  const statutReseau = tauxReseau === null ? "na" : Math.abs(tauxReseau) <= objectif ? "ok" : Math.abs(tauxReseau) <= objectif * 1.5 ? "surveiller" : "hors";
+  const hors = ok.filter((l) => l.statut === "hors");
+  const sorted = [...ok].filter((l) => l.taux !== null).sort((a, b) => Math.abs(a.taux) - Math.abs(b.taux));
+  const col = (st) => (st === "ok" ? C.success : st === "surveiller" ? C.warning : st === "hors" ? C.danger : C.sub);
+  const lib = (st) => (st === "ok" ? "Dans l'objectif" : st === "surveiller" ? "À surveiller" : st === "hors" ? "Hors objectif" : "—");
+  const fT = (t) => (t === null || t === undefined ? "—" : `${t > 0 ? "+" : ""}${t.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ‰`);
+  const fS = (n) => `${n > 0 ? "+" : ""}${fmt(n)}`;
+  const note = (l) => (l.etat === "absent" ? "Bilan non fait" : "Stock début ou fin manquant");
+  const bst = (st) => (st === "valide" ? "Validé" : st === "brouillon" ? "Brouillon" : st === "historique" ? "Historique" : "—");
+
+  const doExcel = () => exportToExcel(`SOMIP_Synthese_reseau_freinte_${month}.xlsx`, [{ name: "Freinte réseau", rows: [
+    ...lignes.map((l) => (l.etat === "ok" ? { Site: l.site.name, Bilan: bst(l.bilanStatut), "Ventes 15°C (L)": Math.round(l.ventes), "Stock théorique (L)": Math.round(l.theo), "Stock physique (L)": Math.round(l.phys), "Écart (L)": Math.round(l.ecart), "Freinte (‰)": l.taux === null ? "" : Number(l.taux.toFixed(2)), Statut: lib(l.statut) } : { Site: l.site.name, Bilan: note(l) })),
+    { Site: "RÉSEAU", "Ventes 15°C (L)": Math.round(sV), "Écart (L)": Math.round(sE), "Freinte (‰)": tauxReseau === null ? "" : Number(tauxReseau.toFixed(2)), Statut: lib(statutReseau) },
+  ] }]);
+  const doPdf = () => exportToPdf({
+    filename: `SOMIP_Synthese_reseau_freinte_${month}.pdf`, title: "Synthèse réseau — freinte", period: `${PERIOD_TYPE_LABELS.mensuel} — ${month} — objectif ${objectif} ‰`,
+    columns: ["Site", "Ventes (L)", "Écart (L)", "Freinte", "Statut"],
+    rows: lignes.map((l) => (l.etat === "ok" ? [l.site.name, fmt(l.ventes), fS(l.ecart), fT(l.taux), lib(l.statut)] : [l.site.name, "—", "—", "—", note(l)])),
+    totalsRow: ["RÉSEAU", fmt(sV), fS(sE), fT(tauxReseau), lib(statutReseau)],
+  });
+  return (
+    <div>
+      <div className="somip-no-print" style={{ marginBottom: 14 }}>
+        <Field label="Mois"><input type="month" className="somip-input" style={{ maxWidth: 200 }} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></Field>
+      </div>
+      <div className="somip-print-area somip-panel" style={{ padding: 18 }} data-testid="synthese-reseau">
+        <ReportHeader title="Synthèse réseau — freinte" period={`${PERIOD_TYPE_LABELS.mensuel} — ${month}`} />
+        <ReportToolbar onExcel={doExcel} onPdf={doPdf} onPrint={() => window.print()} />
+        {etat.loading && <p style={{ color: C.sub }}>Chargement des bilans du mois…</p>}
+        {etat.erreur && <p style={{ color: C.danger }}>✖ {etat.erreur}</p>}
+        {!etat.loading && !etat.erreur && (<>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10, marginBottom: 14 }}>
+            <StatCard label="Freinte réseau" value={tauxReseau === null ? "—" : tauxReseau.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} unit="‰" accent={col(statutReseau)} icon={TrendingDown} />
+            <StatCard label="Écart réseau" value={fS(sE)} unit="L" accent={C.orange} icon={Calculator} />
+            <StatCard label="Ventes réseau" value={fmt(sV)} unit="L" accent={C.blue} icon={Fuel} />
+            <StatCard label="Sites hors objectif" value={`${hors.length} / ${ok.length}`} unit="" accent={hors.length ? C.danger : C.success} icon={AlertTriangle} />
+          </div>
+          <p style={{ margin: "0 0 12px", fontSize: 12, color: C.sub }}>
+            Objectif : ±{objectif} ‰ des ventes (à surveiller jusqu'à ±{(objectif * 1.5).toLocaleString("fr-FR")} ‰). Calculé à partir des Bilans matières du mois ({ok.length} bilan{ok.length > 1 ? "s" : ""} complet{ok.length > 1 ? "s" : ""} sur {lignes.length} sites) : un site sans bilan complet n'entre pas dans le total réseau.
+            {sorted.length > 1 && <> Meilleur site : <b style={{ color: C.ink }}>{sorted[0].site.name}</b> ({fT(sorted[0].taux)}) · plus gros écart : <b style={{ color: C.ink }}>{sorted[sorted.length - 1].site.name}</b> ({fT(sorted[sorted.length - 1].taux)}).</>}
+          </p>
+          <div style={{ overflowX: "auto" }}>
+            <table className="somip-table">
+              <thead><tr><th>Site</th><th>Bilan</th><th style={{ textAlign: "right" }}>Ventes (L)</th><th style={{ textAlign: "right" }}>Écart (L)</th><th style={{ textAlign: "right" }}>Freinte</th><th>Statut</th></tr></thead>
+              <tbody>
+                {lignes.length === 0 && <EmptyRow colSpan={6} text="Aucun site." />}
+                {lignes.map((l) => l.etat === "ok" ? (
+                  <tr key={l.site.id} data-testid={`freinte-${l.site.id}`}>
+                    <td style={{ fontWeight: 600 }}>{l.site.name}</td><td style={{ color: C.sub, fontSize: 12 }}>{bst(l.bilanStatut)}</td>
+                    <td className="somip-mono" style={{ textAlign: "right" }}>{fmt(l.ventes)}</td>
+                    <td className="somip-mono" style={{ textAlign: "right", color: l.ecart < 0 ? C.danger : l.ecart > 0 ? C.success : C.ink }}>{fS(l.ecart)}</td>
+                    <td className="somip-mono" style={{ textAlign: "right", fontWeight: 700 }}>{fT(l.taux)}</td>
+                    <td><span style={{ color: col(l.statut), fontWeight: 700 }}>● {lib(l.statut)}</span></td>
+                  </tr>
+                ) : (
+                  <tr key={l.site.id}><td style={{ fontWeight: 600 }}>{l.site.name}</td><td colSpan={5} style={{ color: C.sub }}>{note(l)}</td></tr>
+                ))}
+                <tr data-testid="freinte-reseau" style={{ background: "rgba(242,176,30,0.12)" }}>
+                  <td style={{ fontWeight: 800 }}>RÉSEAU</td><td></td>
+                  <td className="somip-mono" style={{ textAlign: "right", fontWeight: 800 }}>{fmt(sV)}</td>
+                  <td className="somip-mono" style={{ textAlign: "right", fontWeight: 800 }}>{fS(sE)}</td>
+                  <td className="somip-mono" style={{ textAlign: "right", fontWeight: 800 }}>{fT(tauxReseau)}</td>
+                  <td><span style={{ color: col(statutReseau), fontWeight: 800 }}>● {lib(statutReseau)}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+/* ---- Tableau de bord récapitulatif des transferts site → site (gasoil, volumes ambiants) ----
+   Source : mouvements « transfert » avec site de destination ; envoi et réception rapprochés (jamais comptés deux fois). */
+function SiteTransfersRecap({ sites, movements, assignedSiteIds }) {
+  const [month, setMonth] = useState(currentMonth());
+  const nom = (id) => sites.find((s) => s.id === id)?.name || id;
+  const visible = (id) => !(assignedSiteIds || []).length || assignedSiteIds.includes(id);
+  const liste = useMemo(() => transfertsEntreSites(movements, month).filter((t) => visible(t.from) || visible(t.to)), [movements, month, assignedSiteIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const total = liste.reduce((a, t) => a + t.quantity, 0);
+  const decade = (d) => { const j = Number(d.slice(8, 10)); return j <= 10 ? 1 : j <= 20 ? 2 : 3; };
+  const parSite = useMemo(() => {
+    const m = {};
+    liste.forEach((t) => {
+      m[t.from] = m[t.from] || { id: t.from, envoyes: 0, recus: 0, nbE: 0, nbR: 0 };
+      m[t.to] = m[t.to] || { id: t.to, envoyes: 0, recus: 0, nbE: 0, nbR: 0 };
+      m[t.from].envoyes += t.quantity; m[t.from].nbE += 1; m[t.to].recus += t.quantity; m[t.to].nbR += 1;
+    });
+    return Object.values(m).sort((a, b) => (b.envoyes + b.recus) - (a.envoyes + a.recus));
+  }, [liste]);
+  const routes = useMemo(() => {
+    const m = {};
+    liste.forEach((t) => { const k = `${t.from}>${t.to}`; m[k] = m[k] || { from: t.from, to: t.to, quantity: 0, count: 0 }; m[k].quantity += t.quantity; m[k].count += 1; });
+    return Object.values(m).sort((a, b) => b.quantity - a.quantity);
+  }, [liste]);
+  const parDecade = decadesDuMois(month).map((d) => ({ n: d.n, quantity: liste.filter((t) => t.date >= d.debut && t.date <= d.fin).reduce((a, t) => a + t.quantity, 0), count: liste.filter((t) => t.date >= d.debut && t.date <= d.fin).length }));
+  const cote = (t) => (t.saisiEnvoi && t.saisiReception ? "Les deux sites" : t.saisiEnvoi ? `Site expéditeur (${nom(t.from)})` : `Site destinataire (${nom(t.to)})`);
+
+  const doExcel = () => exportToExcel(`SOMIP_Recap_transferts_sites_${month}.xlsx`, [
+    { name: "Transferts", rows: liste.map((t) => ({ Date: t.date, Décade: decade(t.date), De: nom(t.from), Vers: nom(t.to), "Volume (L)": Math.round(t.quantity), "Saisi par": cote(t) })) },
+    { name: "Par site", rows: parSite.map((r) => ({ Site: nom(r.id), "Envoyés (L)": Math.round(r.envoyes), "Reçus (L)": Math.round(r.recus), "Effet net (L)": Math.round(r.recus - r.envoyes) })) },
+  ]);
+  const doPdf = () => exportToPdf({
+    filename: `SOMIP_Recap_transferts_sites_${month}.pdf`, title: "Récapitulatif des transferts entre sites", period: `${PERIOD_TYPE_LABELS.mensuel} — ${month}`,
+    columns: ["Date", "De", "Vers", "Volume"], rows: liste.map((t) => [t.date, nom(t.from), nom(t.to), `${fmt(t.quantity)} L`]), totalsRow: ["", "", "Total", `${fmt(total)} L`],
+  });
+  return (
+    <div>
+      <div className="somip-no-print" style={{ marginBottom: 14 }}>
+        <Field label="Mois"><input type="month" className="somip-input" style={{ maxWidth: 200 }} value={month} onChange={(e) => setMonth(e.target.value)} /></Field>
+      </div>
+      <div className="somip-print-area somip-panel" style={{ padding: 18 }} data-testid="recap-transferts">
+        <ReportHeader title="Récapitulatif des transferts entre sites" period={`${PERIOD_TYPE_LABELS.mensuel} — ${month}`} />
+        <ReportToolbar onExcel={doExcel} onPdf={doPdf} onPrint={() => window.print()} />
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 14 }}>
+          <StatCard label="Volume transféré" value={fmt(total)} unit="L" accent={C.orange} icon={Truck} />
+          <StatCard label="Nombre de transferts" value={String(liste.length)} unit="" accent={C.blue} icon={ArrowRightLeft} />
+          {parDecade.map((d) => <StatCard key={d.n} label={`Décade ${d.n}`} value={fmt(d.quantity)} unit={`L · ${d.count}`} accent={C.sub} icon={Clock} />)}
+        </div>
+        <p style={{ margin: "0 0 12px", fontSize: 12, color: C.sub }}>Chaque transfert est enregistré avec son site de destination et compte automatiquement pour le site qui reçoit dans son Bilan matières. Volumes ambiants.</p>
+
+        <h4 style={{ margin: "14px 0 8px", fontSize: 12, color: C.sub, textTransform: "uppercase", letterSpacing: 0.5 }}>Par site</h4>
+        <div style={{ overflowX: "auto" }}>
+          <table className="somip-table">
+            <thead><tr><th>Site</th><th style={{ textAlign: "right" }}>Envoyés</th><th style={{ textAlign: "right" }}>Reçus</th><th style={{ textAlign: "right" }}>Effet net</th></tr></thead>
+            <tbody>
+              {parSite.length === 0 && <EmptyRow colSpan={4} text="Aucun transfert ce mois-ci." />}
+              {parSite.map((r) => (
+                <tr key={r.id}>
+                  <td style={{ fontWeight: 600 }}>{nom(r.id)}</td>
+                  <td className="somip-mono" style={{ textAlign: "right" }}>{fmt(r.envoyes)} L <span style={{ color: C.sub }}>({r.nbE})</span></td>
+                  <td className="somip-mono" style={{ textAlign: "right" }}>{fmt(r.recus)} L <span style={{ color: C.sub }}>({r.nbR})</span></td>
+                  <td className="somip-mono" style={{ textAlign: "right", fontWeight: 700, color: r.recus - r.envoyes >= 0 ? C.success : C.danger }}>{r.recus - r.envoyes > 0 ? "+" : ""}{fmt(r.recus - r.envoyes)} L</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {routes.length > 0 && (<>
+          <h4 style={{ margin: "18px 0 8px", fontSize: 12, color: C.sub, textTransform: "uppercase", letterSpacing: 0.5 }}>Par trajet</h4>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {routes.map((r, i) => (
+              <div key={i} style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 12px", fontSize: 12.5 }}>
+                <span style={{ fontWeight: 600, color: C.ink }}>{nom(r.from)} → {nom(r.to)}</span>
+                <span style={{ color: C.sub }}> — {r.count} — </span>
+                <span className="somip-mono" style={{ fontWeight: 700, color: C.orange }}>{fmt(r.quantity)} L</span>
+              </div>
+            ))}
+          </div>
+        </>)}
+
+        <h4 style={{ margin: "18px 0 8px", fontSize: 12, color: C.sub, textTransform: "uppercase", letterSpacing: 0.5 }}>Détail</h4>
+        <div style={{ overflowX: "auto" }}>
+          <table className="somip-table">
+            <thead><tr><th>Date</th><th>De</th><th>Vers</th><th style={{ textAlign: "right" }}>Volume</th><th>Saisi par</th></tr></thead>
+            <tbody>
+              {liste.length === 0 && <EmptyRow colSpan={5} text="Aucun transfert ce mois-ci." />}
+              {liste.map((t, i) => (
+                <tr key={i}>
+                  <td className="somip-mono">{t.date}</td><td style={{ fontWeight: 600 }}>{nom(t.from)}</td><td style={{ fontWeight: 600 }}>{nom(t.to)}</td>
+                  <td className="somip-mono" style={{ textAlign: "right", fontWeight: 700 }}>{fmt(t.quantity)} L</td>
+                  <td style={{ color: C.sub, fontSize: 12 }}>{cote(t)}</td>
+                </tr>
+              ))}
+              {liste.length > 0 && <tr><td colSpan={3} style={{ fontWeight: 700 }}>Total</td><td className="somip-mono" style={{ textAlign: "right", fontWeight: 700, color: C.orange }}>{fmt(total)} L</td><td></td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TransfersReport({ sites, movements, truckAssignments }) {
   const [month, setMonth] = useState(currentMonth());
   const monthStartD = `${month}-01`;
