@@ -465,7 +465,7 @@ const VentesGrille = forwardRef(function VentesGrille({ bilan, editable, userNam
 //   Les deux champs sont facultatifs ; une décade vide est ignorée. Enregistrement : seules les décades modifiées.
 //   Pour information (jamais compté) : ce que l'application a déjà enregistré (transferts entre sites ; les camions laitiers n'entrent pas dans le bilan).
 // ---------------------------------------------------------------------
-const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editable, userName, siteName, sites = [], addMovement, movements, setMsg, onDirty, onStats, onSaved, appendAudit, flash }, ref) {
+const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editable, userName, siteName, sites = [], addMovement, deleteMovement, updateTransfert, canManage = false, movements, setMsg, onDirty, onStats, onSaved, appendAudit, flash }, ref) {
   const decades = useMemo(() => decadesDuMois(bilan.period_key), [bilan.period_key]);
   const info = useMemo(() => transfertsParDecade(movements, bilan.site_id, bilan.period_key), [movements, bilan.site_id, bilan.period_key]);
   // Calcul AUTOMATIQUE : tout transfert enregistré avec son site de destination compte pour le site qui envoie ET pour le site qui reçoit
@@ -476,6 +476,35 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
   const [saved, setSaved] = useState({}); // n -> { transferts, retours } (nombres enregistrés en base)
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [edT, setEdT] = useState(null); // transfert en cours de modification : { cle, ids, date, volume, autre, deuxCotes }
+  const [edBusy, setEdBusy] = useState(false);
+  const cleT = (x) => `${x.sens}|${x.date}|${x.autre}|${x.quantity}`;
+  const ouvrirEdition = (x) => setEdT({ cle: cleT(x), ids: x.ids || [], date: x.date, volume: String(x.quantity), autre: x.autre, deuxCotes: !!x.deuxCotes });
+  const enregistrerEdition = async () => {
+    if (!edT || edBusy || !updateTransfert) return;
+    const v = Number(String(edT.volume).replace(/\s/g, "").replace(",", "."));
+    if (!Number.isFinite(v) || v <= 0) { setMsg({ type: "err", text: "Volume du transfert invalide." }); return; }
+    if (!String(edT.date).startsWith(`${bilan.period_key}-`)) { setMsg({ type: "err", text: `La date doit rester dans le mois ${bilan.period_key}.` }); return; }
+    setEdBusy(true);
+    try {
+      for (const id of edT.ids) await updateTransfert({ id, date: edT.date, quantity: v, autreSiteId: edT.deuxCotes ? undefined : edT.autre });
+      if (appendAudit) appendAudit("Transfert modifié (bilan matières)", `${siteName} — ${bilan.period_key} : ${fmtL(v)} L le ${edT.date}`);
+      if (flash) flash("Transfert modifié. Clique sur « Appliquer » pour mettre à jour le total du mois, puis sur « Enregistrer ».");
+      setEdT(null);
+    } catch (e) { setMsg({ type: "err", text: erreurLisible(e) }); }
+    finally { setEdBusy(false); }
+  };
+  const supprimerTransfert = async (x) => {
+    if (!deleteMovement || edBusy) return;
+    if (!window.confirm(`Supprimer ce transfert de ${fmtL(x.quantity)} L (${x.sens === "envoye" ? "vers" : "de"} ${nomSite(x.autre)}, ${fmtJour(x.date).slice(0, 5)}) ?${x.deuxCotes ? " Il est saisi des deux côtés : les deux saisies seront supprimées." : ""}`)) return;
+    setEdBusy(true);
+    try {
+      for (const id of x.ids || []) await deleteMovement(id);
+      if (appendAudit) appendAudit("Transfert supprimé (bilan matières)", `${siteName} — ${bilan.period_key} : ${fmtL(x.quantity)} L (${fmtJour(x.date).slice(0, 5)})`);
+      if (flash) flash("Transfert supprimé. Clique sur « Appliquer » pour mettre à jour le total du mois, puis sur « Enregistrer ».");
+    } catch (e) { setMsg({ type: "err", text: erreurLisible(e) }); }
+    finally { setEdBusy(false); }
+  };
   const [anciennes, setAnciennes] = useState([]); // anciennes lignes par décade (2 et 3) : regroupées dans le total du mois
   const refs = useRef({});
 
@@ -636,7 +665,29 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
                   <td className="sap-num sap-ro" data-testid={`tr-${d.n}-net`}>{c.saisi && c.ok ? fmtSigned(c.net) : ""}</td>
                   <td className="sap-mark" title={err ? c.erreur : ""} data-testid={`tr-${d.n}-mark`}>{err ? <span className="sap-msg-err">✖</span> : ""}</td>
                   <td className="sap-d sap-muted" style={{ whiteSpace: "normal" }} data-testid={`tr-${d.n}-info`}>
-                    {auto[i].details.length ? auto[i].details.map((x, k) => <div key={k}>{x.sens === "envoye" ? "→ vers" : "← de"} <b>{nomSite(x.autre)}</b> : {fmtL(x.quantity)} L <span style={{ opacity: 0.7 }}>({fmtJour(x.date).slice(0, 5)})</span></div>) : "—"}
+                    {auto[i].details.length ? auto[i].details.map((x, k) => (
+                      <div key={k}>
+                        {x.sens === "envoye" ? "→ vers" : "← de"} <b>{nomSite(x.autre)}</b> : {fmtL(x.quantity)} L <span style={{ opacity: 0.7 }}>({fmtJour(x.date).slice(0, 5)})</span>
+                        {canManage && (x.ids || []).length > 0 && (
+                          <span style={{ marginLeft: 8, whiteSpace: "nowrap" }}>
+                            <button type="button" className="sap-btn" style={{ padding: "0 6px" }} data-testid={`tr-mod-${k}`} disabled={edBusy} onClick={() => ouvrirEdition(x)}>Modifier</button>{" "}
+                            <button type="button" className="sap-btn" style={{ padding: "0 6px" }} data-testid={`tr-sup-${k}`} disabled={edBusy} onClick={() => supprimerTransfert(x)}>Supprimer</button>
+                          </span>
+                        )}
+                        {edT && edT.cle === cleT(x) && (
+                          <div data-testid="tr-edition" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-end", margin: "6px 0", padding: 8, border: "1px solid #223A52", borderRadius: 6 }}>
+                            <div><div className="sap-muted" style={{ fontSize: 11 }}>Date</div><input type="date" className="sap-cell" data-testid="tr-ed-date" value={edT.date} min={`${bilan.period_key}-01`} onChange={(e) => setEdT((p) => ({ ...p, date: e.target.value }))} /></div>
+                            <div><div className="sap-muted" style={{ fontSize: 11 }}>Volume (L)</div><input className="sap-cell" inputMode="decimal" data-testid="tr-ed-volume" value={edT.volume} onChange={(e) => setEdT((p) => ({ ...p, volume: e.target.value }))} /></div>
+                            <div><div className="sap-muted" style={{ fontSize: 11 }}>{x.sens === "envoye" ? "Site de destination" : "Site expéditeur"}</div>
+                              <select className="sap-cell" data-testid="tr-ed-autre" value={edT.autre} disabled={edT.deuxCotes} title={edT.deuxCotes ? "Saisi des deux côtés : pour changer de site, supprime puis ressaisis le transfert." : ""} onChange={(e) => setEdT((p) => ({ ...p, autre: e.target.value }))}>
+                                {(sites || []).filter((z) => !z.isMobile && z.id !== bilan.site_id).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+                              </select></div>
+                            <button type="button" className="sap-btn sap-btn-main" data-testid="tr-ed-ok" disabled={edBusy} onClick={enregistrerEdition}>Valider la modification</button>
+                            <button type="button" className="sap-btn" disabled={edBusy} onClick={() => setEdT(null)}>Annuler</button>
+                          </div>
+                        )}
+                      </div>
+                    )) : "—"}
                     {saved[d.n] && editable && (saved[d.n].envoyes !== auto[i].envoyes || saved[d.n].recus !== auto[i].recus) && (auto[i].envoyes > 0 || auto[i].recus > 0 || saved[d.n]) && (
                       <div style={{ color: "#C2500A", marginTop: 4 }}>Calcul automatique : envoyés {fmtL(auto[i].envoyes)} · reçus {fmtL(auto[i].recus)} L <button type="button" className="sap-btn" style={{ marginLeft: 6 }} data-testid={`tr-${d.n}-appliquer`} onClick={() => appliquerAuto(d.n)}>Appliquer</button></div>
                     )}
@@ -923,7 +974,7 @@ function PresentationSites({ sites, movements, month, year, canManage, userName,
   );
 }
 
-export default function BilansMatieresSap({ addMovement, sites = [], movements = [], canManage = false, canEdit = false, assignedSiteIds = [], userName = "", appendAudit, flash, exportToExcel, exportToPdf, PresentationPanel, bilanPresentations = [], bilanPresStatus = "idle", saveBilanPresentation, objectifFreinte = 3 }) {
+export default function BilansMatieresSap({ addMovement, deleteMovement, updateTransfert, sites = [], movements = [], canManage = false, canEdit = false, assignedSiteIds = [], userName = "", appendAudit, flash, exportToExcel, exportToPdf, PresentationPanel, bilanPresentations = [], bilanPresStatus = "idle", saveBilanPresentation, objectifFreinte = 3 }) {
   const selectableSites = useMemo(() => sites.filter((s) => !s.isMobile && (!assignedSiteIds?.length || assignedSiteIds.includes(s.id))), [sites, assignedSiteIds]);
   const d0 = new Date(); const dPrev = new Date(d0.getFullYear(), d0.getMonth() - 1, 1); // par défaut : le mois qui vient de se terminer
   const [sel, setSel] = useState({ siteId: "", month: dPrev.getMonth() + 1, year: dPrev.getFullYear() });
@@ -1402,7 +1453,7 @@ export default function BilansMatieresSap({ addMovement, sites = [], movements =
         )}
         {transfertsOuvert && !hist && (
           <div style={{ display: tab === "transferts" ? "block" : "none" }}>
-            <TransfertsDecades ref={transfertsRef} sites={sites} addMovement={addMovement} bilan={bilan} editable={editable} userName={userName} siteName={site?.name || bilan.site_id} movements={movements} setMsg={setMsg}
+            <TransfertsDecades ref={transfertsRef} sites={sites} addMovement={addMovement} deleteMovement={deleteMovement} updateTransfert={updateTransfert} canManage={canManage} bilan={bilan} editable={editable} userName={userName} siteName={site?.name || bilan.site_id} movements={movements} setMsg={setMsg}
               onDirty={setNbModifTransferts} onStats={setNbTransferts} onSaved={(h) => setBilan((b) => ({ ...b, ...h }))} appendAudit={appendAudit} flash={flash} />
           </div>
         )}

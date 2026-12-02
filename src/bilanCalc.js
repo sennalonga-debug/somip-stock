@@ -244,7 +244,7 @@ export function transfertsDecadesAuto(transferts, siteId, periodKey) {
     const env = dansD.filter((t) => t.from === siteId), rec = dansD.filter((t) => t.to === siteId);
     const somme = (a) => a.reduce((x, t) => x + t.quantity, 0);
     return { n: d.n, envoyes: somme(env), recus: somme(rec),
-      details: [...env.map((t) => ({ sens: "envoye", autre: t.to, date: t.date, quantity: t.quantity })), ...rec.map((t) => ({ sens: "recu", autre: t.from, date: t.date, quantity: t.quantity }))]
+      details: [...env.map((t) => ({ sens: "envoye", autre: t.to, date: t.date, quantity: t.quantity, ids: t.ids, deuxCotes: t.saisiEnvoi && t.saisiReception })), ...rec.map((t) => ({ sens: "recu", autre: t.from, date: t.date, quantity: t.quantity, ids: t.ids, deuxCotes: t.saisiEnvoi && t.saisiReception }))]
         .sort((a, b) => (a.date < b.date ? -1 : 1)) };
   });
 }
