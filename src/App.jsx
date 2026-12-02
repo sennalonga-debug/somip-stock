@@ -9909,7 +9909,7 @@ function SiteTransfersRecap({ sites, movements, assignedSiteIds }) {
   const cote = (t) => (t.saisiEnvoi && t.saisiReception ? "Les deux sites" : t.saisiEnvoi ? `Site expéditeur (${nom(t.from)})` : `Site destinataire (${nom(t.to)})`);
 
   const doExcel = () => exportToExcel(`SOMIP_Recap_transferts_sites_${month}.xlsx`, [
-    { name: "Transferts", rows: liste.map((t) => ({ Date: t.date, Décade: decade(t.date), De: nom(t.from), Vers: nom(t.to), "Volume (L)": Math.round(t.quantity), "Saisi par": cote(t) })) },
+    { name: "Transferts", rows: liste.map((t) => ({ Date: t.date, De: nom(t.from), Vers: nom(t.to), "Volume (L)": Math.round(t.quantity), "Saisi par": cote(t) })) },
     { name: "Par site", rows: parSite.map((r) => ({ Site: nom(r.id), "Envoyés (L)": Math.round(r.envoyes), "Reçus (L)": Math.round(r.recus), "Effet net (L)": Math.round(r.recus - r.envoyes) })) },
   ]);
   const doPdf = () => exportToPdf({
@@ -9927,7 +9927,7 @@ function SiteTransfersRecap({ sites, movements, assignedSiteIds }) {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 14 }}>
           <StatCard label="Volume transféré" value={fmt(total)} unit="L" accent={C.orange} icon={Truck} />
           <StatCard label="Nombre de transferts" value={String(liste.length)} unit="" accent={C.blue} icon={ArrowRightLeft} />
-          {parDecade.map((d) => <StatCard key={d.n} label={`Décade ${d.n}`} value={fmt(d.quantity)} unit={`L · ${d.count}`} accent={C.sub} icon={Clock} />)}
+          {parDecade.map((d) => <StatCard key={d.n} label="Mois entier" value={fmt(d.quantity)} unit={`L · ${d.count}`} accent={C.sub} icon={Clock} />)}
         </div>
         <p style={{ margin: "0 0 12px", fontSize: 12, color: C.sub }}>Chaque transfert est enregistré avec son site de destination et compte automatiquement pour le site qui reçoit dans son Bilan matières. Volumes ambiants.</p>
 

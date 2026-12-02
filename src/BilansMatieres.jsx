@@ -458,8 +458,8 @@ const VentesGrille = forwardRef(function VentesGrille({ bilan, editable, userNam
 
 
 // ---------------------------------------------------------------------
-// Onglet « Transferts » : transferts ENTRE SITES, saisis PAR DÉCADE, à l'AMBIANT, uniquement pour équilibrer les stocks.
-//   Décade 1 = du 01 au 10 · décade 2 = du 11 au 20 · décade 3 = du 21 à la fin du mois.
+// Onglet « Transferts » : transferts ENTRE SITES, saisis PAR MOIS, à l'AMBIANT, uniquement pour équilibrer les stocks.
+//   Une seule ligne : le mois entier (les anciennes lignes par décade sont additionnées).
 //   « Envoyés » (à un autre site) sortent du stock ; « Reçus » (d'un autre site) y entrent. Le site concerné n'est pas saisi.
 //   Aucune température ni conversion à 15 °C : seules les ventes sont converties (onglet Ventes journalières).
 //   Les deux champs sont facultatifs ; une décade vide est ignorée. Enregistrement : seules les décades modifiées.
@@ -476,6 +476,7 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
   const [saved, setSaved] = useState({}); // n -> { transferts, retours } (nombres enregistrés en base)
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [anciennes, setAnciennes] = useState([]); // anciennes lignes par décade (2 et 3) : regroupées dans le total du mois
   const refs = useRef({});
 
   useEffect(() => {
@@ -484,11 +485,15 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
       const r = await supabase.from("bilan_transferts").select("decade, transferts_ambiant, retours_ambiant").eq("bilan_id", bilan.id).order("decade");
       if (off) return;
       if (r.error) { setMsg({ type: "err", text: erreurLisible(r.error) }); setLoading(false); return; }
+      // Bilan uniquement par mois : les lignes enregistrées par décade sont additionnées en un seul total (rien n'est perdu).
       const v = {}, s = {};
-      (r.data || []).forEach((l) => {
-        v[l.decade] = { envoyes: String(l.transferts_ambiant), recus: String(l.retours_ambiant) };
-        s[l.decade] = { envoyes: Number(l.transferts_ambiant), recus: Number(l.retours_ambiant) };
-      });
+      const lignes = r.data || [];
+      if (lignes.length) {
+        const env = lignes.reduce((a, l) => a + Number(l.transferts_ambiant || 0), 0), rec = lignes.reduce((a, l) => a + Number(l.retours_ambiant || 0), 0);
+        v[1] = { envoyes: String(env), recus: String(rec) };
+        s[1] = { envoyes: env, recus: rec };
+      }
+      setAnciennes(lignes.map((l) => l.decade).filter((n) => n !== 1));
       setVals(v); setSaved(s); setLoading(false);
     })();
     return () => { off = true; };
@@ -555,13 +560,14 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
   const verifier = () => {
     if (!editable) return null;
     const erreurs = decades.filter((d) => calc[d.n].saisi && !calc[d.n].ok);
-    return erreurs.length ? `Transferts : ${erreurs.length} décade(s) en erreur (${erreurs.map((d) => `décade ${d.n}`).join(", ")}) : enregistrement bloqué.` : null;
+    return erreurs.length ? "Transferts du mois : valeur incorrecte, enregistrement bloqué." : null;
   };
   const save = async () => {
     if (!editable || saving) return { statut: "rien" };
     const aSauver = decades.filter((d) => calc[d.n].saisi && calc[d.n].ok && (!saved[d.n] || saved[d.n].envoyes !== calc[d.n].envoyes || saved[d.n].recus !== calc[d.n].recus)).map((d) => d.n);
     const aSupprimer = decades.filter((d) => !calc[d.n].saisi && saved[d.n]).map((d) => d.n);
     if (!aSauver.length && !aSupprimer.length) return { statut: "rien" };
+    const aEffacer = [...aSupprimer, ...(aSauver.length || aSupprimer.length ? anciennes : [])]; // anciennes lignes par décade, désormais incluses dans le total du mois
     setSaving(true);
     try {
       if (aSauver.length) {
@@ -569,17 +575,18 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
         const r = await supabase.from("bilan_transferts").upsert(payload, { onConflict: "bilan_id,decade" });
         if (r.error) throw r.error;
       }
-      if (aSupprimer.length) {
-        const r = await supabase.from("bilan_transferts").delete().eq("bilan_id", bilan.id).in("decade", aSupprimer);
+      if (aEffacer.length) {
+        const r = await supabase.from("bilan_transferts").delete().eq("bilan_id", bilan.id).in("decade", aEffacer);
         if (r.error) throw r.error;
+        setAnciennes([]);
       }
       setSaved((p) => { const n = { ...p }; aSauver.forEach((k) => { n[k] = { envoyes: calc[k].envoyes, recus: calc[k].recus }; }); aSupprimer.forEach((k) => { delete n[k]; }); return n; });
       // Total net : recalculé par la base ; on relit uniquement les champs du bilan concernés.
       const h = await supabase.from("bilan_matieres").update({ modified_by: userName || null }).eq("id", bilan.id).select("transferts15, transferts_ambiant, modified_at, modified_by").single();
       if (!h.error && h.data && onSaved) onSaved(h.data);
       if (flash) flash("Bilan enregistré.");
-      if (appendAudit) appendAudit("Transferts du bilan matières enregistrés", `${siteName} — ${bilan.period_key} : ${aSauver.length} décade(s), ${aSupprimer.length} suppression(s)`);
-      return { statut: "ok", texte: `${aSauver.length} décade(s) enregistrée(s)${aSupprimer.length ? `, ${aSupprimer.length} supprimée(s)` : ""}` };
+      if (appendAudit) appendAudit("Transferts du bilan matières enregistrés", `${siteName} — ${bilan.period_key} : total du mois enregistré (${aSauver.length}), ${aSupprimer.length} suppression(s)`);
+      return { statut: "ok", texte: aSupprimer.length ? "Transferts du mois supprimés" : "Transferts du mois enregistrés" };
     } catch (e) {
       return { statut: "erreur", texte: erreurLisible(e) };
     } finally { setSaving(false); }
@@ -612,17 +619,17 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
       )}
       <div className="sap-gridwrap" style={{ maxHeight: "none" }} data-testid="sap-transferts">
         <table className="sap-table sap-grid">
-          <thead><tr><th>Décade</th><th className="sap-num">Envoyés à d'autres sites (L)</th><th className="sap-num">Reçus d'autres sites (L)</th><th className="sap-num">Effet sur le stock (L)</th><th className="sap-mark"></th><th>Détail par site (calcul automatique)</th></tr></thead>
+          <thead><tr><th>Période</th><th className="sap-num">Envoyés à d'autres sites (L)</th><th className="sap-num">Reçus d'autres sites (L)</th><th className="sap-num">Effet sur le stock (L)</th><th className="sap-mark"></th><th>Détail par site (calcul automatique)</th></tr></thead>
           <tbody>
             {decades.map((d, i) => {
               const c = calc[d.n]; const err = c.saisi && !c.ok;
               return (
                 <tr key={d.n} data-decade={d.n} className={modifiee(d.n) ? "sap-row-dirty" : ""}>
-                  <td className="sap-d">Décade {d.n} <span className="sap-muted">du {fmtJour(d.debut).slice(0, 5)} au {fmtJour(d.fin).slice(0, 5)}</span></td>
+                  <td className="sap-d">Mois entier <span className="sap-muted">du {fmtJour(d.debut).slice(0, 5)} au {fmtJour(d.fin).slice(0, 5)}</span></td>
                   {champs.map((champ, col) => (
                     <td key={champ}>
                       <input ref={(el) => { refs.current[`${i}-${col}`] = el; }} className={`sap-cell ${err ? "sap-cell-err" : ""}`} value={vals[d.n]?.[champ] ?? ""} disabled={!editable} inputMode="decimal"
-                        aria-label={`${champ === "envoyes" ? "Transferts envoyés" : "Transferts reçus"} décade ${d.n}`} data-testid={`tr-${d.n}-${champ}`} title={err ? c.erreur : undefined}
+                        aria-label={`${champ === "envoyes" ? "Transferts envoyés" : "Transferts reçus"} mois`} data-testid={`tr-${d.n}-${champ}`} title={err ? c.erreur : undefined}
                         onChange={(e) => setCell(d.n, champ, e.target.value)} onKeyDown={(e) => onKeyDown(e, i, col)} onFocus={(e) => e.target.select()} />
                     </td>
                   ))}
@@ -649,7 +656,7 @@ const TransfertsDecades = forwardRef(function TransfertsDecades({ bilan, editabl
           </tfoot>
         </table>
       </div>
-      <p className="sap-muted" style={{ fontSize: 11.5, margin: "8px 0 0" }}>Saisie à l'ambiant, sans température ni conversion à 15 °C : ces volumes servent uniquement à équilibrer les stocks (envoyés à un autre site = sorties du stock, reçus d'un autre site = entrées). Les décades se remplissent automatiquement à partir des transferts enregistrés avec leur site de destination ; il suffit ensuite d'enregistrer le bilan. Les ventes restent saisies par jour, avec la température, dans l'onglet « Ventes journalières ».</p>
+      <p className="sap-muted" style={{ fontSize: 11.5, margin: "8px 0 0" }}>Saisie à l'ambiant, sans température ni conversion à 15 °C : ces volumes servent uniquement à équilibrer les stocks (envoyés à un autre site = sorties du stock, reçus d'un autre site = entrées). Le total du mois se remplit automatiquement à partir des transferts enregistrés avec leur site de destination ; il suffit ensuite d'enregistrer le bilan. Les ventes restent saisies par jour, avec la température, dans l'onglet « Ventes journalières ».</p>
     </div>
   );
 });
@@ -1345,7 +1352,7 @@ export default function BilansMatieresSap({ addMovement, sites = [], movements =
               {ligne("rec", "+ Réceptions", syn.receptions, hist ? "Saisie manuelle (ancien module)" : `${rec.lignes.length} bon(s) de livraison du registre${rec.nbSansMesure ? ` — ⚠ ${rec.nbSansMesure} sans température/densité (compté en ambiant)` : ""}`)}
               {ligne("ven", "− Ventes", syn.ventes, hist ? "Saisie manuelle (ancien module)" : "Total des ventes journalières (mis à jour par la base)")}
               {!hist && ventesParLigne && ventesParLigne.labels.length > 1 && ventesParLigne.labels.map((lab, k) => ligne(`ven${k}`, <span style={{ paddingLeft: 18 }}>dont {lab}</span>, ventesParLigne.volume15[k], "Ventes de la ligne (à 15 °C)"))}
-              {ligne("tr", "± Transferts entre sites", syn.transferts, hist ? "Saisie manuelle (ancien module)" : "Saisie par décade, à l'ambiant (équilibre des stocks) : reçus − envoyés", { signed: true })}
+              {ligne("tr", "± Transferts entre sites", syn.transferts, hist ? "Saisie manuelle (ancien module)" : "Saisie par mois, à l'ambiant (équilibre des stocks) : reçus − envoyés", { signed: true })}
               {ligne("theo", "= Stock théorique fin", c ? c.theorique : syn.stockDebut !== null ? syn.stockDebut + syn.receptions - syn.ventes + syn.transferts : null, "Début + réceptions − ventes ± transferts", { total: true })}
               {ligne("phys", "Stock physique fin (jaugeage)", syn.stockFin, syn.stockFin === null ? "Non saisi" : "Mesuré à la jauge, ramené à 15 °C", { bold: true })}
               {ligne("ecart", "Écart (physique − théorique)", c ? c.ecart : null, c ? (c.sens === "gain" ? "Gain" : c.sens === "perte" ? "Perte" : "Aucun écart") : "Stock début ou stock fin manquant", { total: true, final: true, signed: true, cls: c ? clsSigne(c.ecart) : "" })}
@@ -1399,7 +1406,7 @@ export default function BilansMatieresSap({ addMovement, sites = [], movements =
               onDirty={setNbModifTransferts} onStats={setNbTransferts} onSaved={(h) => setBilan((b) => ({ ...b, ...h }))} appendAudit={appendAudit} flash={flash} />
           </div>
         )}
-        {tab === "transferts" && hist && <p className="sap-muted" data-testid="sap-transferts-hist">Bilan historique : les transferts ont été saisis en un total (« {fmtSigned(num(bilan.transferts15) || 0)} L ») avec l'ancien module, sans détail par décade.</p>}
+        {tab === "transferts" && hist && <p className="sap-muted" data-testid="sap-transferts-hist">Bilan historique : les transferts ont été saisis en un total (« {fmtSigned(num(bilan.transferts15) || 0)} L ») avec l'ancien module, sans détail.</p>}
         {tab === "ventes" && hist && <p className="sap-muted" data-testid="sap-ventes-hist">Bilan historique : les ventes ont été saisies en un total mensuel avec l'ancien module (pas de détail journalier).</p>}
         {stocksOuvert && !hist && (
           <div style={{ display: tab === "stocks" ? "block" : "none" }}>

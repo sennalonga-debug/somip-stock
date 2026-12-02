@@ -157,7 +157,7 @@ export function transfertsNetsDuMois(movements, siteId, periodKey) {
 
 // ---------------------------------------------------------------------
 // Transferts ENTRE SITES, par DÉCADE (volumes AMBIANTS, uniquement pour équilibrer les stocks)
-//   Décade 1 = du 01 au 10, décade 2 = du 11 au 20, décade 3 = du 21 à la fin du mois.
+//   Le bilan se fait uniquement par mois : une seule période (du 01 à la fin du mois).
 //   « Envoyés » = volumes envoyés à un autre site (sortent du stock) ;
 //   « Reçus »   = volumes reçus d'un autre site (entrent dans le stock).
 //   Aucune température ni conversion à 15 °C : seules les ventes sont converties.
@@ -165,7 +165,8 @@ export function transfertsNetsDuMois(movements, siteId, periodKey) {
 export function decadesDuMois(periodKey) {
   const jours = joursDuMois(periodKey);
   if (!jours.length) return [];
-  return [{ n: 1, debut: jours[0], fin: jours[9] }, { n: 2, debut: jours[10], fin: jours[19] }, { n: 3, debut: jours[20], fin: jours[jours.length - 1] }];
+  // Le bilan matières se fait uniquement par MOIS : une seule période, du 1er au dernier jour du mois (n = 1).
+  return [{ n: 1, debut: jours[0], fin: jours[jours.length - 1] }];
 }
 
 // Une décade saisie : { envoyes, recus } (texte ou nombre). Les deux vides -> décade non saisie (ignorée).
@@ -270,7 +271,7 @@ export function messagesVentes(lignes, aujourdhui) {
 
 // decades = [{ n, calc }] (calc = calculerDecade)
 export function messagesTransferts(decades) {
-  return decades.filter((d) => d.calc.saisi && !d.calc.ok).map((d) => ({ niveau: "erreur", texte: `Transferts décade ${d.n} : ${d.calc.erreur}`, cible: { onglet: "transferts", champ: `tr-${d.n}-${d.calc.champ || "envoyes"}` } }));
+  return decades.filter((d) => d.calc.saisi && !d.calc.ok).map((d) => ({ niveau: "erreur", texte: `Transferts du mois : ${d.calc.erreur}`, cible: { onglet: "transferts", champ: `tr-${d.n}-${d.calc.champ || "envoyes"}` } }));
 }
 
 export function messagesGeneraux({ periodKey, aujourdhui, nbReceptionsSansMesure }) {
@@ -344,7 +345,7 @@ export function construireDocumentBilan({ siteName, periodKey, periodLabel, stat
     ["+ Réceptions", s.receptions, `${receptions.lignes.length} bon(s) de livraison`],
     ["− Ventes", s.ventes, "Total des ventes journalières"],
     ...(ventesParLigne && ventesParLigne.labels.length > 1 ? ventesParLigne.labels.map((lab, k) => [`   dont ${lab}`, ventesParLigne.volume15[k], "Ventes de la ligne"]) : []),
-    ["± Transferts entre sites", s.transferts, "Saisie par décade, à l'ambiant : reçus − envoyés"],
+    ["± Transferts entre sites", s.transferts, "Saisie par mois, à l'ambiant : reçus − envoyés"],
     ["= Stock théorique fin", c ? c.theorique : (s.stockDebut !== null ? s.stockDebut + s.receptions - s.ventes + s.transferts : null), "Début + réceptions − ventes ± transferts"],
     ["Stock physique fin (jaugeage)", s.stockFin, s.stockFin === null ? "Non saisi" : "Mesuré à la jauge, ramené à 15 °C"],
     ["Écart (physique − théorique)", c ? c.ecart : null, c ? (c.sens === "gain" ? "Gain" : c.sens === "perte" ? "Perte" : "Aucun écart") : "Stock début ou stock fin manquant"],
@@ -371,10 +372,10 @@ export function construireDocumentBilan({ siteName, periodKey, periodLabel, stat
     sheets.push({ name: "Stocks début-fin", rows: [["Stock début de mois", stocks.deb], ["Stock fin de mois (jaugeage)", stocks.fin]].map(([Poste, b]) => ({ Poste, "Volume ambiant (L)": num2(b.ambiant), "Température (°C)": num2(b.temp), "Densité observée": num2(b.densite), "Densité à 15 °C": num2(b.d15), Coefficient: num2(b.vcf), "Volume 15 °C (L)": num2(b.v15) })) });
   }
   if (transferts) {
-    sections.push({ heading: "Transferts entre sites (volumes ambiants)", columns: ["Décade", "Envoyés à d'autres sites (L)", "Reçus d'autres sites (L)", "Effet sur le stock (L)"],
-      rows: transferts.decades.map((d) => [`Décade ${d.n} (du ${fJ(d.debut).slice(0, 5)} au ${fJ(d.fin).slice(0, 5)})`, d.saisi ? fL(d.envoyes) : "", d.saisi ? fL(d.recus) : "", d.saisi ? fLs(d.net) : ""]),
+    sections.push({ heading: "Transferts entre sites (volumes ambiants)", columns: ["Période", "Envoyés à d'autres sites (L)", "Reçus d'autres sites (L)", "Effet sur le stock (L)"],
+      rows: transferts.decades.map((d) => [`Mois entier (du ${fJ(d.debut).slice(0, 5)} au ${fJ(d.fin).slice(0, 5)})`, d.saisi ? fL(d.envoyes) : "", d.saisi ? fL(d.recus) : "", d.saisi ? fLs(d.net) : ""]),
       totalsRow: ["Total du mois", fL(transferts.tot.envoyes), fL(transferts.tot.recus), fLs(transferts.tot.net)] });
-    sheets.push({ name: "Transferts", rows: [...transferts.decades.map((d) => ({ "Décade": d.n, "Du": d.debut, "Au": d.fin, "Envoyés (L)": d.saisi ? d.envoyes : null, "Reçus (L)": d.saisi ? d.recus : null, "Effet sur le stock (L)": d.saisi ? d.net : null })), { "Décade": "Total", "Du": "", "Au": "", "Envoyés (L)": transferts.tot.envoyes, "Reçus (L)": transferts.tot.recus, "Effet sur le stock (L)": transferts.tot.net }] });
+    sheets.push({ name: "Transferts", rows: [...transferts.decades.map((d) => ({ "Période": "Mois", "Du": d.debut, "Au": d.fin, "Envoyés (L)": d.saisi ? d.envoyes : null, "Reçus (L)": d.saisi ? d.recus : null, "Effet sur le stock (L)": d.saisi ? d.net : null })), { "Période": "Total", "Du": "", "Au": "", "Envoyés (L)": transferts.tot.envoyes, "Reçus (L)": transferts.tot.recus, "Effet sur le stock (L)": transferts.tot.net }] });
   }
   sections.push({ heading: "Réceptions (bons de livraison)", columns: ["Date", "N° bon", "Quantité ambiante (L)", "Température (°C)", "Densité", "Quantité 15 °C (L)"],
     rows: receptions.lignes.map((l) => [fJ(l.date), l.ref || "", fL(l.quantity), l.temperatureC === undefined || l.temperatureC === null ? "" : fDec(Number(l.temperatureC), 1), l.densiteObservee === undefined || l.densiteObservee === null ? "" : fDec(Number(l.densiteObservee), 1), fL(l.volume15)]),
