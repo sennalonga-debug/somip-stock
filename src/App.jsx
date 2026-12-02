@@ -2391,6 +2391,15 @@ async function avecColsMovements(appel) {
     throw e;
   }
 }
+// Un nouvel essai après 1,5 s en cas d'erreur ponctuelle (hors coupure réseau, gérée ailleurs).
+async function avecReessai(appel) {
+  try { return await appel(); }
+  catch (e) {
+    if (isNetworkError(e)) throw e;
+    await new Promise((r) => setTimeout(r, 1500));
+    return await appel();
+  }
+}
 const COLS_INVENTAIRES = "id, site_id, date, stock_physique, commentaire, product, basis_ecart, stock_theorique_ambiant, stock_theorique15, stock_theorique, stock_physique_used, ecart, ecart_permille, nature, taux_freinte, objectif_utilise, conformite, adjustment_id, temperature_c, densite_observee, densite15, vcf, stock_physique15, photo_urls, created_by, created_at";
 const COLS_PROFILES = "id, full_name, role, last_seen_at, assigned_site_id, assigned_site_ids, active, is_admin";
 const COLS_AUDIT = "id, ts, user_name, action, detail";
@@ -3053,14 +3062,21 @@ export default function App() {
             // masque pas. Sinon l'appli démarrerait avec des tables VIDES et écraserait le cache local avec ce vide. On laisse
             // remonter l'erreur : le chargement bascule alors proprement sur les données en cache, avec la cause dans le badge.
             if (isNetworkError(e)) throw e;
+            // Mouvements / inventaires : en cas d'échec ponctuel (serveur surchargé…), on reprend la DERNIÈRE copie complète gardée en cache
+            // plutôt qu'une liste vide (sinon réceptions, ventes et stocks paraissent à 0 pour tous les sites jusqu'au rechargement).
+            try {
+              const cle = label === "movements" ? "movementsData" : label === "inventaires" ? "inventairesData" : null;
+              const c = cle ? readAppCache(session.user.id) : null;
+              if (cle && c && Array.isArray(c[cle]) && c[cle].length) { console.error(`Échec du chargement de "${label}" — copie en cache utilisée :`, e); return c[cle]; }
+            } catch (e2) { /* pas de cache exploitable */ }
             console.error(`Échec du chargement de "${label}" — cette table reviendra vide :`, e); return [];
           }
         };
         const load = (async () => {
           const [sitesData, movementsData, inventairesData, profilesData, auditData, productStocksData, assignmentsData, siteMetersData, invOffData, siteTanksData, siteDepotageMetersData, siteEnginsData, enginEntriesData] = await Promise.all([
             loadTableSafe(fetchTable("sites", rowToSite, null, false, COLS_SITES), "sites"),
-            loadTableSafe(avecColsMovements((cols) => fetchTable("movements", rowToMovement, "date", true, cols)), "movements"),
-            loadTableSafe(fetchTable("inventaires", rowToInventaire, "date", true, COLS_INVENTAIRES), "inventaires"),
+            loadTableSafe(avecReessai(() => avecColsMovements((cols) => fetchTable("movements", rowToMovement, "date", true, cols))), "movements"),
+            loadTableSafe(avecReessai(() => fetchTable("inventaires", rowToInventaire, "date", true, COLS_INVENTAIRES)), "inventaires"),
             loadTableSafe(fetchTable("profiles", rowToProfile, null, false, COLS_PROFILES), "profiles"),
             loadTableSafe(fetchTable("audit", rowToAudit, "ts", false, COLS_AUDIT), "audit"),
             loadTableSafe(fetchTable("product_stocks", rowToProductStock, null, false, COLS_PRODUCT_STOCKS), "product_stocks"),
