@@ -12,6 +12,7 @@ import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import ReunionsView from "./Reunions";
 import BilansMatieresSap from "./BilansMatieres";
+import DecadesView from "./Decades";
 import autoTable from "jspdf-autotable";
 import pptxgen from "pptxgenjs";
 import {
@@ -2334,6 +2335,28 @@ async function fetchForSiteDate(table, mapper, columns, siteId, date, product) {
   });
   return rows.map(mapper);
 }
+// ---------------------------------------------------------------------------------------------
+// Adresses lisibles : l'écran affiché se reflète dans l'adresse (ex. /tableau-de-bord, /bilan-matieres…).
+// Le bouton Précédent, l'actualisation (F5) et le partage d'un lien restent sur le même écran.
+// ---------------------------------------------------------------------------------------------
+const VUE_VERS_CHEMIN = {
+  accueil: "accueil", dashboard: "tableau-de-bord", dashboard_site: "tableau-de-bord-par-site", dashboard_lub: "tableau-de-bord-lubrifiants",
+  sites: "sites", engins: "saisie-par-engins", decades: "decades", saisie: "saisie-journaliere", inventaires: "inventaires", inventaire_fin_mois: "inventaire-fin-de-mois",
+  vcf: "correction-15c", rapports: "rapports", utilisateurs: "utilisateurs", personnalisation: "personnalisation", historique: "historique",
+  reunions: "reunions", stock_jour: "situation-du-jour",
+};
+const CHEMIN_VERS_VUE = Object.fromEntries(Object.entries(VUE_VERS_CHEMIN).map(([v, c]) => [c, v]));
+const cheminDeVue = (v) => "/" + (VUE_VERS_CHEMIN[v] || (String(v).startsWith("doc_") ? `documents/${String(v).slice(4).replace(/_/g, "-")}` : ""));
+function vueDuChemin(pathname) {
+  const c = String(pathname || "/").replace(/^\/+|\/+$/g, "");
+  if (!c) return null;
+  if (CHEMIN_VERS_VUE[c]) return CHEMIN_VERS_VUE[c];
+  if (c.startsWith("documents/")) return "doc_" + c.slice(10).replace(/-/g, "_");
+  return null;
+}
+// Lien de réinitialisation de mot de passe / connexion par lien : ne pas toucher à l'adresse tant qu'elle porte le jeton.
+const adresseAvecJeton = () => { try { return /access_token|type=recovery|[?&]code=/.test(`${window.location.hash}${window.location.search}`); } catch (e) { return false; } };
+
 // Fusionne une fenêtre récente fraîchement rechargée dans les données déjà en mémoire : tout ce
 // qui est antérieur à cutoffDate reste tel quel (jamais retéléchargé), tout ce qui est à partir
 // de cutoffDate est intégralement remplacé par la version fraîche — ce qui reflète correctement
@@ -2832,7 +2855,7 @@ export default function App() {
   const [profiles, setProfiles] = useState([]);
   const [audit, setAudit] = useState([]);
   const [settings, setSettings] = useState(SETTINGS_SEED);
-  const [view, setView] = useState("dashboard");
+  const [view, setView] = useState(() => { try { return (!adresseAvecJeton() && vueDuChemin(window.location.pathname)) || "dashboard"; } catch (e) { return "dashboard"; } });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [siteDashId, setSiteDashId] = useState("");
@@ -4016,6 +4039,7 @@ export default function App() {
     { id: "sites", label: "Sites", icon: Factory, show: perms.canManage },
     { id: "saisie", label: "Saisie journalière", icon: ClipboardList, show: !perms.isTotalEnergiesOnly },
     { id: "engins", label: "Saisie par engins", icon: Truck, show: !perms.isTotalEnergiesOnly && sites.some((s) => s.enginsEnabled && s.active !== false && (!(profile?.assignedSiteIds || []).length || (profile?.assignedSiteIds || []).includes(s.id))) },
+    { id: "decades", label: "Décades", icon: FileBarChart, show: !perms.isTotalEnergiesOnly && !isSiteRestricted },
     { id: "inventaires", label: "Inventaires", icon: ClipboardList, show: !isSiteRestricted || perms.canInventaireOfficiel },
     { id: "inventaire_fin_mois", label: "Inventaire fin de mois", icon: ClipboardList, show: perms.canInventaireOfficiel },
     { id: "vcf", label: "Correction 15°C", icon: Thermometer, show: !perms.isTotalEnergiesOnly && !isSiteRestricted },
@@ -4033,7 +4057,7 @@ export default function App() {
   // thème plutôt qu'une liste plate — aucune page ni fonctionnalité nouvelle, juste un
   // classement plus clair : Opérations, Documents & suivis, Rapports, Administration.
   const NAV_GROUPS = [
-    { label: "Opérations", ids: ["accueil", "dashboard", "dashboard_site", "dashboard_lub", "saisie", "engins", "inventaires", "inventaire_fin_mois", "vcf"] },
+    { label: "Opérations", ids: ["accueil", "dashboard", "dashboard_site", "dashboard_lub", "saisie", "engins", "decades", "inventaires", "inventaire_fin_mois", "vcf"] },
     { label: "Documents & suivis", ids: ["doc_expositions", "doc_bons", "doc_transferts", "doc_bilan_sap", "doc_lubrifiants"] },
     { label: null, ids: ["rapports"] },
     { label: null, ids: ["reunions"] },
@@ -4042,6 +4066,28 @@ export default function App() {
   ].map((g) => ({ ...g, items: g.ids.map((id) => NAV.find((n) => n.id === id)).filter(Boolean) })).filter((g) => g.items.length > 0);
   useEffect(() => { if (perms.isTotalEnergiesOnly && view === "dashboard") setView("inventaires"); }, [perms.isTotalEnergiesOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (isSiteRestricted && view === "dashboard") setView("accueil"); }, [isSiteRestricted]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Adresse <-> écran. 1) Écran non autorisé pour ce compte (lien partagé…) : retour à l'écran d'accueil du compte.
+  useEffect(() => {
+    if (!session || !profile || loading) return;
+    if (NAV.some((n) => n.id === view)) return;
+    setView(perms.isTotalEnergiesOnly ? "inventaires" : isSiteRestricted ? "accueil" : "dashboard");
+  }, [session, profile, loading, view, NAV.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 2) L'adresse suit l'écran (une entrée d'historique par changement d'écran).
+  useEffect(() => {
+    if (!session || !profile || loading || adresseAvecJeton()) return;
+    try {
+      const chemin = cheminDeVue(view);
+      if (chemin !== "/" && window.location.pathname !== chemin) window.history.pushState({ view }, "", chemin);
+      const t = NAV.find((n) => n.id === view)?.label;
+      document.title = t ? `${t} — SOMIP Stock` : "SOMIP — Stock Gasoil";
+    } catch (e) { /* adresse facultative */ }
+  }, [view, session, profile, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 3) Bouton Précédent / Suivant du navigateur.
+  useEffect(() => {
+    const surRetour = () => { const v = vueDuChemin(window.location.pathname); if (v) setView(v); };
+    window.addEventListener("popstate", surRetour);
+    return () => window.removeEventListener("popstate", surRetour);
+  }, []);
 
   if (!SUPABASE_CONFIGURED) {
     return (
@@ -4346,6 +4392,7 @@ export default function App() {
           {view === "engins" && <EnginEntryView sites={sites} siteEngins={siteEngins} enginEntries={enginEntries} addEnginEntry={addEnginEntry} deleteEnginEntry={deleteEnginEntry} canWrite={perms.canWrite} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "saisie" && <DailyEntryView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} siteMeters={siteMeters} saveProductStock={saveProductStock} addMovement={addMovement} addInventaire={addInventaire} deleteMovement={deleteMovement} editMovementTempDensite={editMovementTempDensite} deleteInventaire={deleteInventaire} refreshSiteDate={refreshSiteDate} settings={settings} canWrite={perms.canWrite} canManage={perms.canManage} assignedSiteIds={profile?.assignedSiteIds} truckAssignments={truckAssignments} />}
           {(view === "inventaires" || (view === "inventaire_fin_mois" && perms.canInventaireOfficiel)) && <InventairesView key={view} initialTab={view === "inventaire_fin_mois" ? "officiel" : undefined} finMois={view === "inventaire_fin_mois"} sites={sites} inventaires={inventaires} movements={movements} truckAssignments={truckAssignments} stockOf={stockOf} stockOf15={stockOf15} addInventaire={addInventaire} addMovement={addMovement} deleteInventaire={deleteInventaire} settings={settings} updateSettings={updateSettings} canWrite={perms.canWrite} canManage={perms.canManage} canInventaireOfficiel={perms.canInventaireOfficiel} inventairesOfficiels={inventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={perms.canSignSomip} canSignOperateur={perms.canSignOperateur} canSignTotal={perms.canSignTotal} isTotalEnergiesOnly={perms.isTotalEnergiesOnly} productStocks={productStocks} assignedSiteIds={profile?.assignedSiteIds || []} />}
+          {view === "decades" && !perms.isTotalEnergiesOnly && !isSiteRestricted && <DecadesView C={C} canManage={perms.canManage} currentUserName={currentUserName} flash={flash} appendAudit={appendAudit} uploadPhotos={uploadPhotos} resizeImageFile={resizeImageFile} />}
           {view === "vcf" && <VcfView />}
           {view.startsWith("doc_") && <DocumentsPage key={view} page={view} sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} truckAssignments={truckAssignments} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} editMovementTempDensite={editMovementTempDensite} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={settings.objectifFreinte} presenterName={currentUserName} appendAudit={appendAudit} flash={flash} addMovement={addMovement} deleteMovement={deleteMovement} updateTransfert={updateTransfert} />}
           {view === "rapports" && <ReportsView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} truckAssignments={truckAssignments} settings={settings} stockOf={stockOf} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} />}
