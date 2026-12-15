@@ -329,7 +329,7 @@ export function tableauDeBordMois(rows, mois, params) {
 // ---------------------------------------------------------------------
 // Import du classeur Excel (tableaux de valeurs « ligne par ligne », ex. XLSX.utils.sheet_to_json(ws,{header:1,raw:true})).
 // ---------------------------------------------------------------------
-const serieEnDate = (v) => {
+export const serieEnDate = (v) => {
   if (v === null || v === undefined || v === "") return "";
   if (typeof v === "number") return new Date(Math.round((v - 25569) * 86400) * 1000).toISOString().slice(0, 10);
   const s = String(v).trim();
@@ -337,7 +337,7 @@ const serieEnDate = (v) => {
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s);
   return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
 };
-const serieEnHeure = (v) => {
+export const serieEnHeure = (v) => {
   if (v === null || v === undefined || v === "") return "";
   if (typeof v === "number") {
     const sec = Math.round((v % 1) * 86400);

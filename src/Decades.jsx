@@ -13,6 +13,7 @@ import {
   heureEnSecondes, nombre, cle, lireParametres, lireBaseEngins, lireSaisiesSite, cleSaisie, titreDecade,
 } from "./decadeCalc.js";
 import { exporterExcel, exporterPdf, telecharger } from "./decadeExport.js";
+import GrilleSaisie from "./DecadesGrille.jsx";
 
 const fmtN = (n) => (Number.isFinite(n) ? Math.round(n).toLocaleString("fr-FR") : "—");
 const fmtSigne = (n) => (Number.isFinite(n) ? `${n > 0 ? "+" : ""}${Math.round(n).toLocaleString("fr-FR")}` : "—");
@@ -265,6 +266,7 @@ function SaisieOnglet({ C, canManage, currentUserName, flash, appendAudit, uploa
   const [plus, setPlus] = useState(false);
   const [filtre, setFiltre] = useState("");
   const [toutVoir, setToutVoir] = useState(false);
+  const [mode, setMode] = useState("grille"); // "grille" (modèle Excel) ou "formulaire" (un plein à la fois)
   const refEngin = useRef(null);
 
   // Quand on change de site ou de mois : distributeur par défaut, date dans le mois.
@@ -378,7 +380,18 @@ function SaisieOnglet({ C, canManage, currentUserName, flash, appendAudit, uploa
         <Kpi C={C} label="Lignes en alerte" value={fmtN(decade ? synth.nbAlertes : nbAlertes)} alerte={(decade ? synth.nbAlertes : nbAlertes) > 0} />
       </div>
 
-      {canManage ? (
+      {canManage && !editId && (
+        <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+          <button className={`somip-tab ${mode === "grille" ? "active" : ""}`} onClick={() => setMode("grille")}>Saisie en grille (modèle Excel)</button>
+          <button className={`somip-tab ${mode === "formulaire" ? "active" : ""}`} onClick={() => setMode("formulaire")}>Formulaire (un plein)</button>
+        </div>
+      )}
+      {canManage && (
+        <div style={{ display: mode === "grille" && !editId ? "block" : "none" }}>
+          <GrilleSaisie {...{ C, site, mois, deuxIndex, params, distribs, engins, lignes, setLignes, setPhotosDecade, uploadPhotos, resizeImageFile, flash, appendAudit, currentUserName, enginsSite, distrSite, outils: { rowToLigne, ligneToRow } }} />
+        </div>
+      )}
+      {canManage && (mode === "formulaire" || editId) ? (
         <div className="somip-panel" style={{ padding: 14, marginBottom: 14, border: editId ? `2px solid ${C.blue}` : undefined }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>{editId ? "Modifier le plein" : "Saisir un plein"} — {site}</div>
           <div style={grille}>
@@ -423,9 +436,9 @@ function SaisieOnglet({ C, canManage, currentUserName, flash, appendAudit, uploa
             {editId && <button className="somip-btn somip-btn-secondary" onClick={annuler}>Annuler</button>}
           </div>
         </div>
-      ) : (
+      ) : !canManage ? (
         <p style={{ fontSize: 13, color: C.sub }}>Consultation seulement : la saisie des décades est réservée au Superviseur.</p>
-      )}
+      ) : null}
 
       {decade > 0 && <ImagesDecade {...{ C, canManage, site, mois, decade, photosDecade, setPhotosDecade, uploadPhotos, resizeImageFile, flash, appendAudit, setLightbox }} />}
 
