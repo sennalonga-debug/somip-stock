@@ -147,6 +147,46 @@ export function receptionsDuMois(movements, siteId, periodKey) {
   return { lignes, total15: lignes.reduce((a, l) => a + l.volume15, 0), totalAmbiant: lignes.reduce((a, l) => a + l.quantity, 0), nbSansMesure: lignes.filter((l) => !l.converti).length };
 }
 
+// Réceptions FIGÉES d'un bilan : lignes enregistrées dans la table bilan_receptions (saisies du bilan,
+// elles ne bougent plus quand une réception est ajoutée plus tard au registre).
+export function recDepuisLignes(rows) {
+  const lignes = (rows || []).map((r) => ({
+    id: r.id, movementId: r.movement_id, date: r.jour, ref: r.ref || "", quantity: Number(r.quantite_ambiant) || 0,
+    temperatureC: r.temperature_c === null || r.temperature_c === undefined ? undefined : Number(r.temperature_c),
+    densiteObservee: r.densite_obs === null || r.densite_obs === undefined ? undefined : Number(r.densite_obs),
+    volume15: Number(r.volume15) || 0, converti: !!r.converti,
+  })).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  return { lignes, total15: lignes.reduce((a, l) => a + l.volume15, 0), totalAmbiant: lignes.reduce((a, l) => a + l.quantity, 0), nbSansMesure: lignes.filter((l) => !l.converti).length };
+}
+// Ligne à enregistrer dans bilan_receptions pour une réception du registre.
+export function ligneReceptionPourBilan(bilanId, m, userName) {
+  return { bilan_id: bilanId, movement_id: String(m.id), jour: m.date, ref: m.ref || null, quantite_ambiant: m.quantity, temperature_c: m.temperatureC ?? null, densite_obs: m.densiteObservee ?? null, volume15: volume15Mouvement(m), converti: m.volumeCorrige15 !== undefined && m.volumeCorrige15 !== null, created_by: userName || null };
+}
+// Réceptions du registre (gasoil, site, dates incluses) qui ne sont pas encore reprises dans le bilan.
+export function receptionsAReprendre(movements, siteId, du, au, dejaIds) {
+  const deja = new Set((dejaIds || []).map(String));
+  return movements
+    .filter((m) => m.type === "reception" && m.siteId === siteId && estGasoil(m) && m.date >= du && m.date <= au && !deja.has(String(m.id)))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+// Charge les réceptions figées des bilans donnés : { [bilanId]: [lignes] } — uniquement pour les bilans qui en ont l'usage.
+// Si le script SQL n'est pas encore exécuté (table absente), retourne {} : les bilans restent calculés sur le registre.
+export async function chargerReceptionsFigees(supabase, bilanIds) {
+  const ids = (bilanIds || []).filter(Boolean);
+  if (!ids.length) return {};
+  try {
+    const f = await supabase.from("bilan_matieres").select("id, receptions_figees").in("id", ids);
+    if (f.error) return {};
+    const figes = (f.data || []).filter((b) => b.receptions_figees !== false).map((b) => b.id);
+    if (!figes.length) return {};
+    const r = await supabase.from("bilan_receptions").select("id, bilan_id, movement_id, jour, ref, quantite_ambiant, temperature_c, densite_obs, volume15, converti").in("bilan_id", figes);
+    if (r.error) return {};
+    const out = Object.fromEntries(figes.map((id) => [id, []]));
+    (r.data || []).forEach((l) => { out[l.bilan_id].push(l); });
+    return out;
+  } catch (e) { return {}; }
+}
+
 // Transferts nets du site et du mois (entrées − sorties), à 15 °C quand la mesure existe.
 export function transfertsNetsDuMois(movements, siteId, periodKey) {
   const lignes = movements
@@ -312,9 +352,9 @@ export function calculerSynthese({ bilan, prec, rec }) {
 
 // Ligne d'un site pour la présentation PowerPoint (même structure que l'ancien module).
 //   etat : « absent » (aucun bilan), « incomplet » (stock début ou fin manquant : écart non calculable) ou « ok ».
-export function lignePresentation({ site, bilan, prec, movements }) {
+export function lignePresentation({ site, bilan, prec, movements, recFiges }) {
   if (!bilan) return { etat: "absent" };
-  const rec = receptionsDuMois(movements, bilan.site_id, bilan.period_key);
+  const rec = recFiges ? recDepuisLignes(recFiges) : receptionsDuMois(movements, bilan.site_id, bilan.period_key);
   const synthese = calculerSynthese({ bilan, prec, rec });
   if (!synthese.complet) return { etat: "incomplet", statut: bilan.statut, synthese };
   return {

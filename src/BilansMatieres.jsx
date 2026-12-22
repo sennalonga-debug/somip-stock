@@ -11,7 +11,7 @@
 // =====================================================================
 import React, { useState, useMemo, useRef, useEffect, forwardRef, useImperativeHandle } from "react";
 import { supabase } from "./supabaseClient.js";
-import { receptionsDuMois, calculerSynthese, lignePresentation, construireDocumentBilan, calculerVente, calculerJourVentes, totauxParLigne, totauxVentes, joursDuMois, convertir15, lireNombre, decadesDuMois, calculerDecade, totauxDecades, transfertsParDecade, transfertsEntreSites, transfertsDecadesAuto, messagesVentes, messagesTransferts, messagesGeneraux, trierMessages, compterMessages, TEMP_MIN_PLAUSIBLE, TEMP_MAX_PLAUSIBLE, DENSITE_VENTE_DEFAUT } from "./bilanCalc.js";
+import { receptionsDuMois, recDepuisLignes, receptionsAReprendre, ligneReceptionPourBilan, chargerReceptionsFigees, calculerSynthese, lignePresentation, construireDocumentBilan, calculerVente, calculerJourVentes, totauxParLigne, totauxVentes, joursDuMois, convertir15, lireNombre, decadesDuMois, calculerDecade, totauxDecades, transfertsParDecade, transfertsEntreSites, transfertsDecadesAuto, messagesVentes, messagesTransferts, messagesGeneraux, trierMessages, compterMessages, TEMP_MIN_PLAUSIBLE, TEMP_MAX_PLAUSIBLE, DENSITE_VENTE_DEFAUT } from "./bilanCalc.js";
 
 const MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -906,8 +906,9 @@ function PresentationSites({ sites, movements, month, year, canManage, userName,
           supabase.from("bilan_matieres").select(COLS_PREC + ", site_id").eq("period_type", "mensuel").eq("period_key", prevKey),
         ]);
         if (cur.error) throw cur.error;
+        const recs = await chargerReceptionsFigees(supabase, (cur.data || []).map((b) => b.id));
         if (off) return;
-        const lignes = sites.map((s) => ({ site: s, ...lignePresentation({ site: s, bilan: (cur.data || []).find((b) => b.site_id === s.id) || null, prec: prev.error ? null : (prev.data || []).find((b) => b.site_id === s.id) || null, movements }) }));
+        const lignes = sites.map((s) => { const b = (cur.data || []).find((x) => x.site_id === s.id) || null; return { site: s, ...lignePresentation({ site: s, bilan: b, prec: prev.error ? null : (prev.data || []).find((x) => x.site_id === s.id) || null, movements, recFiges: b ? recs[b.id] : undefined }) }; });
         setEtat({ loading: false, erreur: null, lignes });
         setCoche(Object.fromEntries(lignes.filter((l) => l.etat === "ok").map((l) => [l.site.id, true])));
       } catch (e) { if (!off) setEtat({ loading: false, erreur: erreurLisible(e), lignes: [] }); }
@@ -1011,7 +1012,11 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
   const [pY, pM] = periodKey.split("-").map(Number);
   const periodLabel = `${MOIS[(pM || 1) - 1]} ${pY}`;
 
-  const rec = useMemo(() => (bilan ? receptionsDuMois(movements, bilan.site_id, bilan.period_key) : null), [movements, bilan]);
+  // Réceptions figées du bilan (null = ancien mode : calculées sur le registre tant que le script SQL n'est pas exécuté)
+  const [recFiges, setRecFiges] = useState(null);
+  const [recDu, setRecDu] = useState("");
+  const [recAu, setRecAu] = useState("");
+  const rec = useMemo(() => (bilan ? (recFiges ? recDepuisLignes(recFiges) : receptionsDuMois(movements, bilan.site_id, bilan.period_key)) : null), [movements, bilan, recFiges]);
 
   const obsDirty = !!bilan && bilan.statut === "brouillon" && canEdit && obs !== (bilan.commentaire || "");
   const nbModifiees = nbModifVentes + nbModifStocks + nbModifTransferts + (obsDirty ? 1 : 0);
@@ -1061,6 +1066,10 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
           }
         }
       } catch (e) { parLigne = null; }
+      let recRows = null;
+      try { if (row.statut !== "historique") { const rr = await chargerReceptionsFigees(supabase, [row.id]); recRows = rr[row.id] || null; } } catch (e) { recRows = null; }
+      setRecFiges(recRows);
+      { const fin = joursDuMois(row.period_key); const auj = aujourdhuiStr(); const dernier = fin.length ? fin[fin.length - 1] : `${row.period_key}-28`; setRecDu(`${row.period_key}-01`); setRecAu(auj < dernier && auj.startsWith(row.period_key) ? auj : dernier); }
       setVentesParLigne(parLigne); setJoursDb(nbJoursDb); setVentesCharge(false); setRouvertSession(false);
       setBilan(row); setObs(row.commentaire || ""); setPrec(prev.error ? null : prev.data || null); setTab("synthese"); setScreen("bilan"); setVentesOuvert(false); setNbModifVentes(0); setStocksOuvert(false); setNbModifStocks(0); setTransfertsOuvert(false); setNbModifTransferts(0); setNbTransferts(0); setJoursSaisis(0);
       if (cree) {
@@ -1073,6 +1082,39 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
     } catch (e) {
       setMsg({ type: "err", text: erreurLisible(e) });
     } finally { setLoading(false); }
+  };
+  // Réceptions du bilan : « Ajouter les réceptions d'une période » reprend du registre les bons de livraison de la période
+  // (une réception n'est reprise qu'une fois). Les bilans déjà bouclés ne bougent plus quand on saisit une réception plus tard.
+  const rechargerRec = async () => { const rr = await chargerReceptionsFigees(supabase, [bilan.id]); setRecFiges(rr[bilan.id] || []); };
+  const ajouterReceptionsPeriode = async () => {
+    if (occupe || !bilan || !recFiges) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(recDu) || !/^\d{4}-\d{2}-\d{2}$/.test(recAu) || recDu > recAu) { setMsg({ type: "err", text: "Période invalide : choisis une date de début et une date de fin (début ≤ fin)." }); return; }
+    if (!recDu.startsWith(bilan.period_key) || !recAu.startsWith(bilan.period_key)) { setMsg({ type: "err", text: `La période doit rester dans le mois du bilan (${periodLabel}).` }); return; }
+    const aAjouter = receptionsAReprendre(movements, bilan.site_id, recDu, recAu, recFiges.map((l) => l.movement_id));
+    if (!aAjouter.length) { setMsg({ type: "warn", text: `Aucune nouvelle réception du registre entre le ${fmtJour(recDu)} et le ${fmtJour(recAu)} (déjà reprises ou inexistantes).` }); return; }
+    const total = aAjouter.reduce((a, m) => a + (m.quantity || 0), 0);
+    if (typeof window !== "undefined" && !window.confirm(`Ajouter ${aAjouter.length} réception(s) (${fmtL(total)} L ambiants) du ${fmtJour(recDu)} au ${fmtJour(recAu)} à ce bilan ?`)) return;
+    setOccupe(true); setMsg(null);
+    try {
+      const r = await supabase.from("bilan_receptions").upsert(aAjouter.map((m) => ligneReceptionPourBilan(bilan.id, m, userName)), { onConflict: "bilan_id,movement_id", ignoreDuplicates: true });
+      if (r.error) throw r.error;
+      await rechargerRec();
+      if (appendAudit) appendAudit("Bilan matières — réceptions ajoutées", `${site?.name || bilan.site_id} — ${bilan.period_key} : ${aAjouter.length} réception(s) du ${recDu} au ${recAu}`);
+      setMsg({ type: "ok", text: `${aAjouter.length} réception(s) ajoutée(s) au bilan (${fmtL(total)} L ambiants).` });
+    } catch (e) { setMsg({ type: "err", text: erreurLisible(e) }); } finally { setOccupe(false); }
+  };
+  const retirerReception = async (l) => {
+    if (occupe || !bilan) return;
+    if (typeof window !== "undefined" && !window.confirm(`Retirer cette réception (${fmtJour(l.date)}, ${fmtL(l.quantity)} L) du bilan ? Elle reste dans le registre et pourra être ajoutée de nouveau.`)) return;
+    setOccupe(true); setMsg(null);
+    try {
+      const r = await supabase.from("bilan_receptions").delete().eq("id", l.id).select("id");
+      if (r.error) throw r.error;
+      if (!r.data || !r.data.length) throw new Error("Suppression refusée (droits insuffisants ou bilan verrouillé).");
+      await rechargerRec();
+      if (appendAudit) appendAudit("Bilan matières — réception retirée", `${site?.name || bilan.site_id} — ${bilan.period_key} : ${fmtL(l.quantity)} L du ${l.date}`);
+      setMsg({ type: "ok", text: "Réception retirée du bilan." });
+    } catch (e) { setMsg({ type: "err", text: erreurLisible(e) }); } finally { setOccupe(false); }
   };
   const retour = () => {
     if (nbModifiees > 0 && typeof window !== "undefined" && !window.confirm("Des modifications ne sont pas enregistrées. Quitter quand même ?")) return;
@@ -1423,19 +1465,42 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
         )}
         {tab === "receptions" && (
           <div>
+            {recFiges && !hist && (() => {
+              const nonReprises = receptionsAReprendre(movements, bilan.site_id, `${bilan.period_key}-01`, `${bilan.period_key}-31`, recFiges.map((l) => l.movement_id));
+              return (
+                <div className="sap-card sap-card-b" style={{ marginBottom: 10 }} data-testid="rec-periode">
+                  <p className="sap-muted" style={{ margin: "0 0 8px", fontSize: 12.5 }}>
+                    Les réceptions de ce bilan sont enregistrées comme des saisies : elles ne changent plus quand une nouvelle réception est saisie dans l'application.
+                  </p>
+                  {editable && (
+                    <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap" }}>
+                      <label className="sap-muted" style={{ fontSize: 12 }}>Du<br /><input type="date" className="sap-input" data-testid="rec-du" value={recDu} min={`${bilan.period_key}-01`} max={`${bilan.period_key}-31`} onChange={(e) => setRecDu(e.target.value)} /></label>
+                      <label className="sap-muted" style={{ fontSize: 12 }}>Au<br /><input type="date" className="sap-input" data-testid="rec-au" value={recAu} min={`${bilan.period_key}-01`} max={`${bilan.period_key}-31`} onChange={(e) => setRecAu(e.target.value)} /></label>
+                      <button className="sap-btn" data-testid="rec-ajouter" disabled={occupe} onClick={ajouterReceptionsPeriode}>Ajouter les réceptions de la période</button>
+                    </div>
+                  )}
+                  {nonReprises.length > 0 && (
+                    <p className="sap-msg sap-msg-warn" style={{ margin: "8px 0 0" }} data-testid="rec-non-reprises">
+                      ⚠ {nonReprises.length} réception(s) du registre ({fmtL(nonReprises.reduce((a, m) => a + (m.quantity || 0), 0))} L) ne sont pas dans ce bilan : {nonReprises.slice(0, 6).map((m) => `${fmtJour(m.date)} (${fmtL(m.quantity)} L)`).join(", ")}{nonReprises.length > 6 ? "…" : ""}. {editable ? "Choisis la période puis clique sur « Ajouter »." : ""}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
             <div className="sap-card sap-card-b"><table className="sap-table" data-testid="sap-receptions">
-              <thead><tr><th>Date</th><th>N° bon</th><th className="sap-num">Quantité ambiante (L)</th><th className="sap-num">Température (°C)</th><th className="sap-num">Densité</th><th className="sap-num">Quantité 15 °C (L)</th></tr></thead>
+              <thead><tr><th>Date</th><th>N° bon</th><th className="sap-num">Quantité ambiante (L)</th><th className="sap-num">Température (°C)</th><th className="sap-num">Densité</th><th className="sap-num">Quantité 15 °C (L)</th>{recFiges && editable && <th></th>}</tr></thead>
               <tbody>
-                {rec.lignes.length === 0 && <tr><td colSpan={6} className="sap-muted">Aucun bon de livraison de gasoil enregistré pour ce site sur ce mois.</td></tr>}
+                {rec.lignes.length === 0 && <tr><td colSpan={7} className="sap-muted">{recFiges ? "Aucune réception dans ce bilan pour l'instant : utilise « Ajouter les réceptions de la période »." : "Aucun bon de livraison de gasoil enregistré pour ce site sur ce mois."}</td></tr>}
                 {rec.lignes.map((l) => (
                   <tr key={l.id}>
                     <td>{fmtJour(l.date)}</td><td>{l.ref || "—"}</td><td className="sap-num">{fmtL(l.quantity)}</td>
                     <td className="sap-num">{l.temperatureC !== undefined && l.temperatureC !== null ? Number(l.temperatureC).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) : "—"}</td>
                     <td className="sap-num">{l.densiteObservee !== undefined && l.densiteObservee !== null ? Number(l.densiteObservee).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) : "—"}</td>
                     <td className="sap-num">{fmtL(l.volume15)}{!l.converti && <span title="Température ou densité manquante : volume ambiant" className="sap-msg-warn"> ⚠</span>}</td>
+                    {recFiges && editable && <td><button className="sap-btn sap-btn-ghost" title="Retirer du bilan" disabled={occupe} onClick={() => retirerReception(l)}>✕</button></td>}
                   </tr>
                 ))}
-                {rec.lignes.length > 0 && <tr className="sap-total"><td colSpan={2}>Total</td><td className="sap-num">{fmtL(rec.totalAmbiant)}</td><td></td><td></td><td className="sap-num" data-testid="rec-total">{fmtL(rec.total15)}</td></tr>}
+                {rec.lignes.length > 0 && <tr className="sap-total"><td colSpan={2}>Total</td><td className="sap-num">{fmtL(rec.totalAmbiant)}</td><td></td><td></td><td className="sap-num" data-testid="rec-total">{fmtL(rec.total15)}</td>{recFiges && editable && <td></td>}</tr>}
               </tbody>
             </table></div>
             {hist && Math.abs((syn.receptions || 0) - rec.total15) > 1 && (

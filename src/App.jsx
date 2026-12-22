@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { transfertsEntreSites, decadesDuMois, lignePresentation } from "./bilanCalc.js";
+import { transfertsEntreSites, decadesDuMois, lignePresentation, chargerReceptionsFigees } from "./bilanCalc.js";
 import {
   LayoutDashboard, Factory, ArrowDownCircle, ArrowUpCircle, ClipboardList,
   Truck, AlertTriangle, Plus, X, Trash2, Pencil, Fuel, RotateCcw, Check,
@@ -9912,7 +9912,7 @@ function EcartMensuelReport({ sites, movements, inventaires, assignedSiteIds }) 
 function SyntheseReseauFreinte({ sites, movements, assignedSiteIds, objectifFreinte }) {
   const d0 = new Date(); const dp = new Date(d0.getFullYear(), d0.getMonth() - 1, 1);
   const [month, setMonth] = useState(`${dp.getFullYear()}-${pad2(dp.getMonth() + 1)}`);
-  const [etat, setEtat] = useState({ loading: true, erreur: null, bilans: [], precs: [] });
+  const [etat, setEtat] = useState({ loading: true, erreur: null, bilans: [], precs: [], recs: {} });
   const objectif = Number(objectifFreinte) > 0 ? Number(objectifFreinte) : 3;
   const fixes = useMemo(() => sites.filter((x) => !x.isMobile && x.active !== false && (!(assignedSiteIds || []).length || assignedSiteIds.includes(x.id))), [sites, assignedSiteIds]);
   useEffect(() => {
@@ -9928,14 +9928,16 @@ function SyntheseReseauFreinte({ sites, movements, assignedSiteIds, objectifFrei
           supabase.from("bilan_matieres").select("id, site_id, statut, stock_fin15, stock_fin_ambiant").eq("period_type", "mensuel").eq("period_key", prevKey),
         ]);
         if (cur.error) throw cur.error;
-        if (!off) setEtat({ loading: false, erreur: null, bilans: cur.data || [], precs: prev.error ? [] : (prev.data || []) });
-      } catch (e) { if (!off) setEtat({ loading: false, erreur: e?.message || "Chargement impossible", bilans: [], precs: [] }); }
+        const recs = await chargerReceptionsFigees(supabase, (cur.data || []).map((b) => b.id));
+        if (!off) setEtat({ loading: false, erreur: null, bilans: cur.data || [], precs: prev.error ? [] : (prev.data || []), recs });
+      } catch (e) { if (!off) setEtat({ loading: false, erreur: e?.message || "Chargement impossible", bilans: [], precs: [], recs: {} }); }
     })();
     return () => { off = true; };
   }, [month]);
 
   const lignes = useMemo(() => fixes.map((x) => {
-    const l = lignePresentation({ site: x, bilan: etat.bilans.find((b) => b.site_id === x.id) || null, prec: etat.precs.find((b) => b.site_id === x.id) || null, movements });
+    const bilanX = etat.bilans.find((b) => b.site_id === x.id) || null;
+    const l = lignePresentation({ site: x, bilan: bilanX, prec: etat.precs.find((b) => b.site_id === x.id) || null, movements, recFiges: bilanX && etat.recs ? etat.recs[bilanX.id] : undefined });
     if (l.etat !== "ok") return { site: x, etat: l.etat };
     const v = l.ligne.ventes15, ecart = l.ligne.ecart;
     const taux = v > 0 ? (ecart / v) * 1000 : null;
