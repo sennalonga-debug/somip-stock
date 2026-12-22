@@ -3698,8 +3698,8 @@ export default function App() {
       setMovements((prev) => [...prev, record]);
       flash("Pas de connexion — saisie enregistrée sur l'appareil, sera synchronisée automatiquement dès le retour du réseau.");
     }
-    // Chargement et retour cuve se saisissent indépendamment des deux côtés (site et camion) —
-    // aucune création automatique de miroir, pour éviter tout risque de double comptage.
+    // Le chargement (site) crée lui-même la réception côté camion (voir saisie journalière) ;
+    // le retour cuve reste saisi séparément.
   });
   const deleteMovement = (id) => withSync(async () => {
     const m = movements.find((mm) => mm.id === id);
@@ -3708,6 +3708,19 @@ export default function App() {
     if (!data || data.length === 0) throw new Error("Suppression refusée par la base de données (droits insuffisants ou ligne déjà supprimée) — le mouvement n'a pas été retiré.");
     setMovements((prev) => prev.filter((mm) => mm.id !== id));
     if (m) appendAudit("Suppression mouvement", `${TYPE_META[m.type]?.label || m.type} — ${fmt(m.quantity)} L`);
+    // Chargement camion supprimé côté site : la réception créée automatiquement côté camion est retirée aussi.
+    if (m && m.type === "sortie_camion" && m.camion) {
+      const siteName = sites.find((x) => x.id === m.siteId)?.name || "";
+      const mirror = movements.find((x) => x.id !== id && x.type === "reception" && x.siteId === m.camion && x.date === m.date && Number(x.quantity) === Number(m.quantity) && ((x.commentaire || "") === `Chargement ${siteName}` || (x.commentaire || "").startsWith(`Transfert ${siteName} →`)));
+      if (mirror) {
+        const r2 = await supabase.from("movements").delete().eq("id", mirror.id).select();
+        if (!r2.error && r2.data && r2.data.length > 0) {
+          setMovements((prev) => prev.filter((mm) => mm.id !== mirror.id));
+          appendAudit("Suppression mouvement", `Chargement côté camion — ${fmt(mirror.quantity)} L (lié)`);
+          flash("Le chargement correspondant côté camion a aussi été supprimé.");
+        }
+      }
+    }
   });
   // Modifier un transfert entre sites déjà enregistré : date, volume et (si un seul côté est saisi) l'autre site. Superviseur uniquement (droits vérifiés aussi par la base).
   const updateTransfert = ({ id, date, quantity, autreSiteId }) => withSync(async () => {
@@ -3742,6 +3755,32 @@ export default function App() {
     setMovements((prev) => prev.map((mm) => (mm.id === id ? saved : mm)));
     appendAudit("Correction température/densité", `${sites.find((s) => s.id === m.siteId)?.name || m.siteId} — ${m.date}`);
     flash("Température/densité mises à jour.");
+  });
+  // Corriger une sortie (vente / sortie terrain) déjà enregistrée : destinataire (site, engin…) et index avant/après.
+  // Si les index changent, la quantité est recalculée (index après − index avant) ainsi que le volume à 15°C quand un VCF existe.
+  // Superviseur uniquement (contrôlé aussi par la base de données).
+  const updateSortie = ({ id, destinataire, indexAvant, indexApres }) => withSync(async () => {
+    const m = movements.find((mm) => mm.id === id);
+    if (!m || m.type !== "sortie") throw new Error("Sortie introuvable.");
+    const row = { destinataire: String(destinataire || "").trim() || null };
+    const aAvant = indexAvant !== "" && indexAvant !== null && indexAvant !== undefined;
+    const aApres = indexApres !== "" && indexApres !== null && indexApres !== undefined;
+    if (aAvant || aApres) {
+      const av = Number(aAvant ? indexAvant : m.indexAvant);
+      const ap = Number(aApres ? indexApres : m.indexApres);
+      if (!Number.isFinite(av) || !Number.isFinite(ap)) throw new Error("Index invalide.");
+      if (ap <= av) throw new Error("L'index après doit être supérieur à l'index avant.");
+      const q = ap - av;
+      row.index_avant = av; row.index_apres = ap; row.quantity = q; row.delta = -q;
+      if (m.vcf !== undefined && m.vcf !== null) row.volume_corrige15 = Math.round(q * Number(m.vcf) * 10) / 10;
+    }
+    const { data, error } = await supabase.from("movements").update(row).eq("id", id).select().maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("Modification refusée par la base de données (droits insuffisants) — rien n'a été changé.");
+    const saved = rowToMovement(data);
+    setMovements((prev) => prev.map((mm) => (mm.id === id ? saved : mm)));
+    appendAudit("Modification sortie", `${sites.find((x) => x.id === m.siteId)?.name || m.siteId} — ${m.date} ${fmt(m.quantity)} L → ${fmt(saved.quantity)} L${row.destinataire ? ` (${row.destinataire})` : ""}`);
+    flash("Sortie modifiée.");
   });
   const purgeDemoMovements = () => withSync(async () => {
     const demoIds = movements.filter((m) => m.isDemo).map((m) => m.id);
@@ -4390,7 +4429,7 @@ export default function App() {
           {view === "dashboard_site" && <SiteDashboardView sites={sites} movements={movements} inventaires={inventaires} stockOf={stockOf} truckAssignments={truckAssignments} assignedSiteIds={profile?.assignedSiteIds || []} siteId={siteDashId} onSelectSite={setSiteDashId} />}
           {view === "sites" && perms.canManage && <SitesView sites={sites} movements={movements} inventaires={inventaires} stockOf={stockOf} addSite={addSite} editSite={editSite} removeSite={removeSite} toggleSiteActive={toggleSiteActive} productStocks={productStocks} saveProductStock={saveProductStock} truckAssignments={truckAssignments} assignTruck={assignTruck} siteMeters={siteMeters} addSiteMeter={addSiteMeter} removeSiteMeter={removeSiteMeter} siteTanks={siteTanks} addSiteTank={addSiteTank} removeSiteTank={removeSiteTank} siteDepotageMeters={siteDepotageMeters} addSiteDepotageMeter={addSiteDepotageMeter} removeSiteDepotageMeter={removeSiteDepotageMeter} toggleSiteEnginsEnabled={toggleSiteEnginsEnabled} setSiteEnginsSource={setSiteEnginsSource} applyEnginsGroup={applyEnginsGroup} siteEngins={siteEngins} addSiteEngin={addSiteEngin} importSiteEngins={importSiteEngins} removeSiteEngin={removeSiteEngin} setSitePhoto={setSitePhoto} />}
           {view === "engins" && <EnginEntryView sites={sites} siteEngins={siteEngins} enginEntries={enginEntries} addEnginEntry={addEnginEntry} deleteEnginEntry={deleteEnginEntry} canWrite={perms.canWrite} assignedSiteIds={profile?.assignedSiteIds || []} />}
-          {view === "saisie" && <DailyEntryView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} siteMeters={siteMeters} saveProductStock={saveProductStock} addMovement={addMovement} addInventaire={addInventaire} deleteMovement={deleteMovement} editMovementTempDensite={editMovementTempDensite} deleteInventaire={deleteInventaire} refreshSiteDate={refreshSiteDate} settings={settings} canWrite={perms.canWrite} canManage={perms.canManage} assignedSiteIds={profile?.assignedSiteIds} truckAssignments={truckAssignments} />}
+          {view === "saisie" && <DailyEntryView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} siteMeters={siteMeters} saveProductStock={saveProductStock} addMovement={addMovement} addInventaire={addInventaire} deleteMovement={deleteMovement} editMovementTempDensite={editMovementTempDensite} updateSortie={updateSortie} deleteInventaire={deleteInventaire} refreshSiteDate={refreshSiteDate} settings={settings} canWrite={perms.canWrite} canManage={perms.canManage} assignedSiteIds={profile?.assignedSiteIds} truckAssignments={truckAssignments} />}
           {(view === "inventaires" || (view === "inventaire_fin_mois" && perms.canInventaireOfficiel)) && <InventairesView key={view} initialTab={view === "inventaire_fin_mois" ? "officiel" : undefined} finMois={view === "inventaire_fin_mois"} sites={sites} inventaires={inventaires} movements={movements} truckAssignments={truckAssignments} stockOf={stockOf} stockOf15={stockOf15} addInventaire={addInventaire} addMovement={addMovement} deleteInventaire={deleteInventaire} settings={settings} updateSettings={updateSettings} canWrite={perms.canWrite} canManage={perms.canManage} canInventaireOfficiel={perms.canInventaireOfficiel} inventairesOfficiels={inventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={perms.canSignSomip} canSignOperateur={perms.canSignOperateur} canSignTotal={perms.canSignTotal} isTotalEnergiesOnly={perms.isTotalEnergiesOnly} productStocks={productStocks} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "decades" && !perms.isTotalEnergiesOnly && !isSiteRestricted && <DecadesView C={C} canManage={perms.canManage} currentUserName={currentUserName} flash={flash} appendAudit={appendAudit} uploadPhotos={uploadPhotos} resizeImageFile={resizeImageFile} />}
           {view === "vcf" && <VcfView />}
@@ -6021,7 +6060,7 @@ function SitesView({ sites, movements, inventaires, stockOf, addSite, editSite, 
 /* ------------------------------------------------------------------ */
 /* Saisie journalière (écran unique : réception, sortie/camion, retour) */
 /* ------------------------------------------------------------------ */
-function DailyEntryView({ sites, movements, inventaires, productStocks, siteMeters, addMovement, addInventaire, deleteMovement, editMovementTempDensite, deleteInventaire, refreshSiteDate, settings, canWrite, canManage, assignedSiteIds, truckAssignments }) {
+function DailyEntryView({ sites, movements, inventaires, productStocks, siteMeters, addMovement, addInventaire, deleteMovement, editMovementTempDensite, updateSortie, deleteInventaire, refreshSiteDate, settings, canWrite, canManage, assignedSiteIds, truckAssignments }) {
   const hasSiteRestriction = assignedSiteIds && assignedSiteIds.length > 0;
   const activeSites = sites.filter((s) => s.active !== false);
   const availableSites = hasSiteRestriction ? activeSites.filter((s) => assignedSiteIds.includes(s.id)) : activeSites;
@@ -6032,6 +6071,10 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   // Ajout/correction a posteriori de la température et de la densité d'une réception déjà
   // enregistrée (un opérateur les a parfois oubliées sur le moment) — Superviseur uniquement.
   const [editingTempId, setEditingTempId] = useState(null);
+  const [editingSortieId, setEditingSortieId] = useState(null);
+  const [sortieEditForm, setSortieEditForm] = useState({ destinataire: "", indexAvant: "", indexApres: "" });
+  const startEditSortie = (m) => { setEditingSortieId(m.id); setSortieEditForm({ destinataire: m.destinataire || "", indexAvant: m.indexAvant !== undefined ? String(m.indexAvant) : "", indexApres: m.indexApres !== undefined ? String(m.indexApres) : "" }); };
+  const saveEditSortie = async () => { const ok = await updateSortie({ id: editingSortieId, ...sortieEditForm }); if (ok) setEditingSortieId(null); };
   const [tempEditForm, setTempEditForm] = useState({ temperatureC: "", densiteObservee: "" });
   const startEditTemp = (m) => {
     setEditingTempId(m.id);
@@ -6237,13 +6280,10 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
               if (qty > 0 && c.camion) {
                 const ok2 = await addMovement({ siteId, product, type: "sortie_camion", date, quantity: qty, delta: -qty, camion: c.camion, ...vcfExtra(qty) });
                 if (!ok2) return;
-                // Transfert (camion normalement affecté ailleurs) : la réception se crée
-                // automatiquement côté camion, sans double saisie.
-                const label = transferLabel(sites, truckAssignments || [], c.camion, siteId, date);
-                if (label) {
-                  const ok3 = await addMovement({ siteId: c.camion, product, type: "reception", date, quantity: qty, delta: qty, commentaire: label, ...vcfExtra(qty) });
-                  if (!ok3) return;
-                }
+                // Le chargement crée automatiquement la réception côté camion (transfert ou non) : aucune double saisie.
+                const label = chargementMirrorComment(sites, truckAssignments || [], c.camion, siteId, date);
+                const ok3 = await addMovement({ siteId: c.camion, product, type: "reception", date, quantity: qty, delta: qty, commentaire: label, ...vcfExtra(qty) });
+                if (!ok3) return;
               }
             }
           }
@@ -6267,13 +6307,10 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
             if (qty > 0 && c.camion) {
               const ok = await addMovement({ siteId, product, type: "sortie_camion", date, quantity: qty, delta: -qty, camion: c.camion, ...vcfExtra(qty) });
               if (!ok) return;
-              // Transfert (camion normalement affecté ailleurs) : la réception se crée
-              // automatiquement côté camion, sans double saisie.
-              const label = transferLabel(sites, truckAssignments || [], c.camion, siteId, date);
-              if (label) {
-                const ok3 = await addMovement({ siteId: c.camion, product, type: "reception", date, quantity: qty, delta: qty, commentaire: label, ...vcfExtra(qty) });
-                if (!ok3) return;
-              }
+              // Le chargement crée automatiquement la réception côté camion (transfert ou non) : aucune double saisie.
+              const label = chargementMirrorComment(sites, truckAssignments || [], c.camion, siteId, date);
+              const ok3 = await addMovement({ siteId: c.camion, product, type: "reception", date, quantity: qty, delta: qty, commentaire: label, ...vcfExtra(qty) });
+              if (!ok3) return;
             }
           }
         } else if (isLub || isMobileSite) {
@@ -6612,10 +6649,10 @@ return (
                     </div>
                   ))}
                   {chargements.map((c, idx2) => {
-                    const label = c.camion ? transferLabel(sites, truckAssignments || [], c.camion, siteId, date) : "";
+                    const label = c.camion && Number(c.quantite) > 0 ? chargementMirrorComment(sites, truckAssignments || [], c.camion, siteId, date) : "";
                     return label ? (
                       <p key={idx2} style={{ margin: "-4px 0 8px", fontSize: 11, color: C.success, fontWeight: 600 }}>
-                        {label} — la réception sera ajoutée automatiquement côté camion, rien à saisir en plus.
+                        {label} — le chargement sera ajouté automatiquement dans la saisie du camion, ne le saisissez pas une 2e fois côté camion.
                       </p>
                     ) : null;
                   })}
@@ -6859,6 +6896,18 @@ return (
                   <td><Badge color={meta.color}>{label}</Badge></td>
                   <td style={{ color: C.sub }}>
                     {detail}
+                    {m.type === "sortie" && canManage && updateSortie && editingSortieId !== m.id && (
+                      <button onClick={() => startEditSortie(m)} title="Corriger le destinataire (site) et les index" style={{ border: "none", background: "none", cursor: "pointer", padding: 2, marginLeft: 4, display: "inline-flex", verticalAlign: "middle" }}><Pencil size={11} color={C.blue} /></button>
+                    )}
+                    {editingSortieId === m.id && (
+                      <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
+                        <input className="somip-input" style={{ width: 150, padding: "4px 6px", fontSize: 11.5 }} placeholder="Destinataire (ex : OKOUMA)" value={sortieEditForm.destinataire} onChange={(e) => setSortieEditForm({ ...sortieEditForm, destinataire: e.target.value })} />
+                        {m.indexAvant !== undefined && <input type="number" className="somip-input" style={{ width: 105, padding: "4px 6px", fontSize: 11.5 }} placeholder="Index avant" value={sortieEditForm.indexAvant} onChange={(e) => setSortieEditForm({ ...sortieEditForm, indexAvant: e.target.value })} />}
+                        {m.indexApres !== undefined && <input type="number" className="somip-input" style={{ width: 105, padding: "4px 6px", fontSize: 11.5 }} placeholder="Index après" value={sortieEditForm.indexApres} onChange={(e) => setSortieEditForm({ ...sortieEditForm, indexApres: e.target.value })} />}
+                        <button onClick={saveEditSortie} style={{ border: "none", background: C.blue, color: "#fff", borderRadius: 5, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>OK</button>
+                        <button onClick={() => setEditingSortieId(null)} style={{ border: "none", background: "none", color: C.sub, cursor: "pointer", fontSize: 11 }}>Annuler</button>
+                      </div>
+                    )}
                     {transfer && <div style={{ marginTop: 2, fontSize: 11, color: C.orange, fontWeight: 600 }}>{transfer}</div>}
                     {m.indexAvant !== undefined && m.indexApres !== undefined && (
                       <div className="somip-mono" style={{ marginTop: 2, fontSize: 11, color: C.sub }}>Index : {fmt(m.indexAvant)} → {fmt(m.indexApres)}</div>
@@ -9427,6 +9476,14 @@ function transferLabel(sites, truckAssignments, camionId, chargeSiteId, dateStr)
   const assignedSite = sites.find((s) => s.id === assignedId);
   if (!chargeSite || !assignedSite) return "";
   return `Transfert ${chargeSite.name} → ${assignedSite.name}`;
+}
+// Commentaire de la réception créée automatiquement côté camion quand un chargement est saisi sur un site fixe :
+// "Transfert A → B" si le camion est normalement affecté ailleurs, sinon "Chargement <site>".
+function chargementMirrorComment(sites, truckAssignments, camionId, chargeSiteId, dateStr) {
+  const t = transferLabel(sites, truckAssignments, camionId, chargeSiteId, dateStr);
+  if (t) return t;
+  const cs = sites.find((x) => x.id === chargeSiteId);
+  return `Chargement ${cs ? cs.name : "site"}`;
 }
 // Dernier stock d'un site à une date donnée. Pour Prehomo/Okouma, additionne la jauge du site
 // à celle du (des) camion(s) qui lui sont rattachés à cette date (camion = sous-site de la station).
