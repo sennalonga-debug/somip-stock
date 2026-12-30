@@ -2083,8 +2083,8 @@ function isLikelyDuplicateMovement(existing, payload, nowMs) {
 /* ------------------------------------------------------------------ */
 const numOrUndef = (v) => (v === null || v === undefined ? undefined : Number(v));
 
-const rowToSite = (r) => ({ id: r.id, code: r.code, name: r.name, capacity: Number(r.capacity), stockInitial: Number(r.stock_initial), isMobile: !!r.is_mobile, active: r.active !== false, enginsEnabled: !!r.engins_enabled, enginsSourceId: r.engins_source_id || null, photoUrl: r.photo_url || null });
-const siteToRow = (s) => ({ id: s.id, code: s.code, name: s.name, capacity: s.capacity, stock_initial: s.stockInitial, is_mobile: !!s.isMobile });
+const rowToSite = (r) => ({ id: r.id, code: r.code, name: r.name, capacity: Number(r.capacity), stockInitial: Number(r.stock_initial), isMobile: !!r.is_mobile, active: r.active !== false, enginsEnabled: !!r.engins_enabled, enginsSourceId: r.engins_source_id || null, photoUrl: r.photo_url || null, temporaire: !!r.temporaire });
+const siteToRow = (s) => ({ id: s.id, code: s.code, name: s.name, capacity: s.capacity, stock_initial: s.stockInitial, is_mobile: !!s.isMobile, ...(s.temporaire ? { temporaire: true } : {}) });
 const rowToSiteEngin = (r) => ({ id: r.id, siteId: r.site_id, name: r.name, code: r.code || "", type: r.type || "" });
 const siteEnginToRow = (e) => ({ site_id: e.siteId, name: e.name, code: e.code || null, type: e.type || null });
 const rowToEnginEntry = (r) => ({ id: r.id, siteId: r.site_id, enginId: r.engin_id, date: r.date, quantity: Number(r.quantity), commentaire: r.commentaire || "", createdBy: r.created_by, createdAt: r.created_at });
@@ -2101,6 +2101,7 @@ const rowToMovement = (r) => ({
   temperatureSite: numOrUndef(r.temperature_site), densiteSite: numOrUndef(r.densite_site),
   mesureUtilisee: numOrUndef(r.temperature_site) !== undefined && numOrUndef(r.densite_site) !== undefined ? "site" : undefined,
   indexAvant: numOrUndef(r.index_avant), indexApres: numOrUndef(r.index_apres),
+  origine: r.origine || undefined,
   createdBy: r.created_by, createdAt: r.created_at,
 });
 const movementToRow = (m) => ({
@@ -2114,6 +2115,7 @@ const movementToRow = (m) => ({
   // Colonnes « mesure site » : envoyées seulement si renseignées (une saisie ordinaire reste identique à avant).
   ...(m.temperatureSite !== undefined ? { temperature_site: m.temperatureSite } : {}), ...(m.densiteSite !== undefined ? { densite_site: m.densiteSite } : {}),
   index_avant: m.indexAvant ?? null, index_apres: m.indexApres ?? null,
+  ...(m.origine ? { origine: m.origine } : {}),
   created_by: m.createdBy ?? null,
 });
 
@@ -2401,16 +2403,32 @@ function mergeSiteDate(prevArray, fresh, siteId, date, product) {
 // fichier) — à tenir à jour si un mapper change. Si une colonne manque ici alors qu'un mapper
 // en a besoin, ce champ reviendrait simplement "undefined" côté application : aucune erreur
 // bruyante, donc à vérifier soigneusement à chaque modification d'un mapper.
-const COLS_SITES = "id, code, name, capacity, stock_initial, is_mobile, active, engins_enabled, engins_source_id, photo_url";
+const COLS_SITES_BASE = "id, code, name, capacity, stock_initial, is_mobile, active, engins_enabled, engins_source_id, photo_url";
+const COLS_SITES = COLS_SITES_BASE + ", temporaire";
+// Tant que le script « site temporaire » n'est pas exécuté dans Supabase, on lit les sites sans cette colonne.
+let sitesColsAnciennes = false;
+async function avecColsSites(appel) {
+  try { return await appel(sitesColsAnciennes ? COLS_SITES_BASE : COLS_SITES); }
+  catch (e) {
+    if (!sitesColsAnciennes && /temporaire/i.test(`${e?.message || ""} ${e?.details || ""}`)) { sitesColsAnciennes = true; return await appel(COLS_SITES_BASE); }
+    throw e;
+  }
+}
 const COLS_MOVEMENTS_BASE = "id, site_id, type, date, quantity, delta, product, ref, commentaire, destinataire, camion, destination, compteur, is_demo, related_site_id, temperature_c, densite_observee, densite15, vcf, volume_corrige15, index_avant, index_apres, created_by, created_at";
-const COLS_MOVEMENTS = COLS_MOVEMENTS_BASE + ", temperature_site, densite_site";
+const COLS_MOVEMENTS_SANS_ORIGINE = COLS_MOVEMENTS_BASE + ", temperature_site, densite_site";
+const COLS_MOVEMENTS = COLS_MOVEMENTS_SANS_ORIGINE + ", origine";
 // Garde de sécurité : tant que le script SQL « mesure site » n'est pas exécuté dans Supabase, on lit les mouvements sans ces deux colonnes
 // (l'application continue de fonctionner normalement au lieu d'afficher des données vides).
 let movementsColsAnciennes = false;
+let movementsSansOrigine = false;
 async function avecColsMovements(appel) {
-  try { return await appel(movementsColsAnciennes ? COLS_MOVEMENTS_BASE : COLS_MOVEMENTS); }
+  const cols = () => (movementsColsAnciennes ? COLS_MOVEMENTS_BASE : movementsSansOrigine ? COLS_MOVEMENTS_SANS_ORIGINE : COLS_MOVEMENTS);
+  try { return await appel(cols()); }
   catch (e) {
-    if (!movementsColsAnciennes && /temperature_site|densite_site/i.test(`${e?.message || ""} ${e?.details || ""}`)) { movementsColsAnciennes = true; return await appel(COLS_MOVEMENTS_BASE); }
+    const t = `${e?.message || ""} ${e?.details || ""}`;
+    // Colonne « origine » (suivi Petro / Total) pas encore créée dans Supabase : lecture sans elle.
+    if (!movementsSansOrigine && !movementsColsAnciennes && /origine/i.test(t)) { movementsSansOrigine = true; return await appel(cols()); }
+    if (!movementsColsAnciennes && /temperature_site|densite_site/i.test(t)) { movementsColsAnciennes = true; return await appel(cols()); }
     throw e;
   }
 }
@@ -2842,6 +2860,12 @@ export default function App() {
   const [offlineQueueCount, setOfflineQueueCount] = useState(() => readOfflineQueue().length);
   const [inventaires, setInventaires] = useState([]);
   const [productStocks, setProductStocks] = useState([]);
+  // Sites TEMPORAIRES (hors réseau) : visibles seulement dans Sites, Saisie journalière et Tableau de bord d'un site.
+  // Toutes les autres pages (totaux réseau, rapports, bilans, synthèses, accueil...) ne les voient pas : sitesR / movementsR / inventairesR.
+  const tempSiteIds = useMemo(() => new Set(sites.filter((s) => s.temporaire).map((s) => s.id)), [sites]);
+  const sitesR = useMemo(() => (tempSiteIds.size ? sites.filter((s) => !tempSiteIds.has(s.id)) : sites), [sites, tempSiteIds]);
+  const movementsR = useMemo(() => (tempSiteIds.size ? movements.filter((m) => !tempSiteIds.has(m.siteId) && !tempSiteIds.has(m.camion) && !tempSiteIds.has(m.relatedSiteId)) : movements), [movements, tempSiteIds]);
+  const inventairesR = useMemo(() => (tempSiteIds.size ? inventaires.filter((i) => !tempSiteIds.has(i.siteId)) : inventaires), [inventaires, tempSiteIds]);
   const [siteMeters, setSiteMeters] = useState([]);
   // Textes de la présentation du bilan : chargés à la demande (Superviseur, page Bilans matières), table à part.
   const [bilanPresentations, setBilanPresentations] = useState([]);
@@ -3097,7 +3121,7 @@ export default function App() {
         };
         const load = (async () => {
           const [sitesData, movementsData, inventairesData, profilesData, auditData, productStocksData, assignmentsData, siteMetersData, invOffData, siteTanksData, siteDepotageMetersData, siteEnginsData, enginEntriesData] = await Promise.all([
-            loadTableSafe(fetchTable("sites", rowToSite, null, false, COLS_SITES), "sites"),
+            loadTableSafe(avecColsSites((cols) => fetchTable("sites", rowToSite, null, false, cols)), "sites"),
             loadTableSafe(avecReessai(() => avecColsMovements((cols) => fetchTable("movements", rowToMovement, "date", true, cols))), "movements"),
             loadTableSafe(avecReessai(() => fetchTable("inventaires", rowToInventaire, "date", true, COLS_INVENTAIRES)), "inventaires"),
             loadTableSafe(fetchTable("profiles", rowToProfile, null, false, COLS_PROFILES), "profiles"),
@@ -3277,7 +3301,7 @@ export default function App() {
           catch (e) { console.error(`Échec du rafraîchissement de "${label}" — données existantes conservées :`, e); }
         };
         await Promise.all([
-          tryUpdate(fetchTable("sites", rowToSite, null, false, COLS_SITES), setSites, "sites"),
+          tryUpdate(avecColsSites((cols) => fetchTable("sites", rowToSite, null, false, cols)), setSites, "sites"),
           tryUpdate(fetchTable("profiles", rowToProfile, null, false, COLS_PROFILES), setProfiles, "profiles"),
           tryUpdate(fetchTable("product_stocks", rowToProductStock, null, false, COLS_PRODUCT_STOCKS), setProductStocks, "productStocks"),
           tryUpdate(fetchTable("truck_assignments", rowToAssignment, "start_date", true, COLS_TRUCK_ASSIGNMENTS), setTruckAssignments, "assignments"),
@@ -3636,15 +3660,15 @@ export default function App() {
 
   /* ---- mutations : sites (Superviseur uniquement) ---- */
   const addSite = (form) => withSync(async () => {
-    const site = { id: uid(), name: form.name.trim(), code: form.code.trim().toUpperCase(), capacity: Number(form.capacity), stockInitial: Number(form.stockInitial) || 0, isMobile: !!form.isMobile };
+    const site = { id: uid(), name: form.name.trim(), code: form.code.trim().toUpperCase(), capacity: Number(form.capacity), stockInitial: Number(form.stockInitial) || 0, isMobile: !!form.isMobile, temporaire: !!form.temporaire };
     const { error } = await supabase.from("sites").insert(siteToRow(site));
     if (error) throw error;
     setSites((prev) => [...prev, site]);
-    appendAudit("Ajout site", `${site.name} (${site.code})`);
-    flash("Site ajouté.");
+    appendAudit(site.temporaire ? "Ajout site temporaire" : "Ajout site", `${site.name} (${site.code})`);
+    flash(site.temporaire ? "Site temporaire ajouté (hors réseau)." : "Site ajouté.");
   });
   const editSite = (id, patch) => withSync(async () => {
-    const updated = { ...patch, capacity: Number(patch.capacity), stockInitial: Number(patch.stockInitial), isMobile: !!patch.isMobile };
+    const updated = { ...patch, capacity: Number(patch.capacity), stockInitial: Number(patch.stockInitial), isMobile: !!patch.isMobile, temporaire: !!patch.temporaire };
     const { error } = await supabase.from("sites").update(siteToRow({ id, ...updated })).eq("id", id);
     if (error) throw error;
     setSites((prev) => prev.map((s) => (s.id === id ? { ...s, ...updated } : s)));
@@ -3652,7 +3676,18 @@ export default function App() {
     flash("Site mis à jour.");
   });
   const removeSite = (site) => withSync(async () => {
-    if (movements.some((m) => m.siteId === site.id)) { flash(`Impossible : "${site.name}" a des mouvements enregistrés.`); return; }
+    const nb = movements.filter((m) => m.siteId === site.id).length;
+    if (nb > 0 && !site.temporaire) { flash(`Impossible : "${site.name}" a des mouvements enregistrés.`); return; }
+    if (site.temporaire && (nb > 0 || inventaires.some((i) => i.siteId === site.id))) {
+      // Site temporaire : on supprime aussi ses mouvements et inventaires (ils n'ont rien à voir avec le reste du réseau).
+      if (!window.confirm(`Supprimer le site temporaire "${site.name}" ET ses ${nb} mouvement(s) / inventaire(s) ? Cette action est définitive.`)) return;
+      const d1 = await supabase.from("movements").delete().eq("site_id", site.id);
+      if (d1.error) throw d1.error;
+      const d2 = await supabase.from("inventaires").delete().eq("site_id", site.id);
+      if (d2.error) throw d2.error;
+      setMovements((prev) => prev.filter((m) => m.siteId !== site.id));
+      setInventaires((prev) => prev.filter((i) => i.siteId !== site.id));
+    }
     const { error } = await supabase.from("sites").delete().eq("id", site.id);
     if (error) throw error;
     setSites((prev) => prev.filter((s) => s.id !== site.id));
@@ -3759,10 +3794,11 @@ export default function App() {
   // Corriger une sortie (vente / sortie terrain) déjà enregistrée : destinataire (site, engin…) et index avant/après.
   // Si les index changent, la quantité est recalculée (index après − index avant) ainsi que le volume à 15°C quand un VCF existe.
   // Superviseur uniquement (contrôlé aussi par la base de données).
-  const updateSortie = ({ id, destinataire, indexAvant, indexApres }) => withSync(async () => {
+  const updateSortie = ({ id, destinataire, indexAvant, indexApres, origine }) => withSync(async () => {
     const m = movements.find((mm) => mm.id === id);
     if (!m || m.type !== "sortie") throw new Error("Sortie introuvable.");
     const row = { destinataire: String(destinataire || "").trim() || null };
+    if (origine !== undefined) row.origine = origine === "petro" ? "petro" : null;
     const aAvant = indexAvant !== "" && indexAvant !== null && indexAvant !== undefined;
     const aApres = indexApres !== "" && indexApres !== null && indexApres !== undefined;
     if (aAvant || aApres) {
@@ -4423,23 +4459,23 @@ export default function App() {
             </svg>
           </div>
           <div style={{ position: "relative", zIndex: 1 }}>
-          {view === "accueil" && <SiteHomeView sites={sites} movements={movements} inventaires={inventaires} stockOf={stockOf} assignedSiteIds={profile?.assignedSiteIds || []} onOpenSite={openSiteDashboard} />}
-          {view === "dashboard" && <Dashboard sites={sites} movements={movements} inventaires={inventaires} stockOf={stockOf} purgeDemoMovements={purgeDemoMovements} canManage={perms.canManage} truckAssignments={truckAssignments} onOpenSite={openSiteDashboard} />}
-          {view === "dashboard_lub" && <LubricantsDashboardView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} stockOf={stockOf} assignedSiteIds={profile?.assignedSiteIds || []} siteId={lubDashSiteId} onSelectSite={setLubDashSiteId} />}
+          {view === "accueil" && <SiteHomeView sites={sitesR} movements={movementsR} inventaires={inventairesR} stockOf={stockOf} assignedSiteIds={profile?.assignedSiteIds || []} onOpenSite={openSiteDashboard} />}
+          {view === "dashboard" && <Dashboard sites={sitesR} movements={movementsR} inventaires={inventairesR} stockOf={stockOf} purgeDemoMovements={purgeDemoMovements} canManage={perms.canManage} truckAssignments={truckAssignments} onOpenSite={openSiteDashboard} />}
+          {view === "dashboard_lub" && <LubricantsDashboardView sites={sitesR} movements={movementsR} inventaires={inventairesR} productStocks={productStocks} stockOf={stockOf} assignedSiteIds={profile?.assignedSiteIds || []} siteId={lubDashSiteId} onSelectSite={setLubDashSiteId} />}
           {view === "dashboard_site" && <SiteDashboardView sites={sites} movements={movements} inventaires={inventaires} stockOf={stockOf} truckAssignments={truckAssignments} assignedSiteIds={profile?.assignedSiteIds || []} siteId={siteDashId} onSelectSite={setSiteDashId} />}
           {view === "sites" && perms.canManage && <SitesView sites={sites} movements={movements} inventaires={inventaires} stockOf={stockOf} addSite={addSite} editSite={editSite} removeSite={removeSite} toggleSiteActive={toggleSiteActive} productStocks={productStocks} saveProductStock={saveProductStock} truckAssignments={truckAssignments} assignTruck={assignTruck} siteMeters={siteMeters} addSiteMeter={addSiteMeter} removeSiteMeter={removeSiteMeter} siteTanks={siteTanks} addSiteTank={addSiteTank} removeSiteTank={removeSiteTank} siteDepotageMeters={siteDepotageMeters} addSiteDepotageMeter={addSiteDepotageMeter} removeSiteDepotageMeter={removeSiteDepotageMeter} toggleSiteEnginsEnabled={toggleSiteEnginsEnabled} setSiteEnginsSource={setSiteEnginsSource} applyEnginsGroup={applyEnginsGroup} siteEngins={siteEngins} addSiteEngin={addSiteEngin} importSiteEngins={importSiteEngins} removeSiteEngin={removeSiteEngin} setSitePhoto={setSitePhoto} />}
-          {view === "engins" && <EnginEntryView sites={sites} siteEngins={siteEngins} enginEntries={enginEntries} addEnginEntry={addEnginEntry} deleteEnginEntry={deleteEnginEntry} canWrite={perms.canWrite} assignedSiteIds={profile?.assignedSiteIds || []} />}
+          {view === "engins" && <EnginEntryView sites={sitesR} siteEngins={siteEngins} enginEntries={enginEntries} addEnginEntry={addEnginEntry} deleteEnginEntry={deleteEnginEntry} canWrite={perms.canWrite} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "saisie" && <DailyEntryView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} siteMeters={siteMeters} saveProductStock={saveProductStock} addMovement={addMovement} addInventaire={addInventaire} deleteMovement={deleteMovement} editMovementTempDensite={editMovementTempDensite} updateSortie={updateSortie} deleteInventaire={deleteInventaire} refreshSiteDate={refreshSiteDate} settings={settings} canWrite={perms.canWrite} canManage={perms.canManage} assignedSiteIds={profile?.assignedSiteIds} truckAssignments={truckAssignments} />}
-          {(view === "inventaires" || (view === "inventaire_fin_mois" && perms.canInventaireOfficiel)) && <InventairesView key={view} initialTab={view === "inventaire_fin_mois" ? "officiel" : undefined} finMois={view === "inventaire_fin_mois"} sites={sites} inventaires={inventaires} movements={movements} truckAssignments={truckAssignments} stockOf={stockOf} stockOf15={stockOf15} addInventaire={addInventaire} addMovement={addMovement} deleteInventaire={deleteInventaire} settings={settings} updateSettings={updateSettings} canWrite={perms.canWrite} canManage={perms.canManage} canInventaireOfficiel={perms.canInventaireOfficiel} inventairesOfficiels={inventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={perms.canSignSomip} canSignOperateur={perms.canSignOperateur} canSignTotal={perms.canSignTotal} isTotalEnergiesOnly={perms.isTotalEnergiesOnly} productStocks={productStocks} assignedSiteIds={profile?.assignedSiteIds || []} />}
+          {(view === "inventaires" || (view === "inventaire_fin_mois" && perms.canInventaireOfficiel)) && <InventairesView key={view} initialTab={view === "inventaire_fin_mois" ? "officiel" : undefined} finMois={view === "inventaire_fin_mois"} sites={sitesR} inventaires={inventairesR} movements={movementsR} truckAssignments={truckAssignments} stockOf={stockOf} stockOf15={stockOf15} addInventaire={addInventaire} addMovement={addMovement} deleteInventaire={deleteInventaire} settings={settings} updateSettings={updateSettings} canWrite={perms.canWrite} canManage={perms.canManage} canInventaireOfficiel={perms.canInventaireOfficiel} inventairesOfficiels={inventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={perms.canSignSomip} canSignOperateur={perms.canSignOperateur} canSignTotal={perms.canSignTotal} isTotalEnergiesOnly={perms.isTotalEnergiesOnly} productStocks={productStocks} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "decades" && !perms.isTotalEnergiesOnly && !isSiteRestricted && <DecadesView C={C} canManage={perms.canManage} currentUserName={currentUserName} flash={flash} appendAudit={appendAudit} uploadPhotos={uploadPhotos} resizeImageFile={resizeImageFile} />}
           {view === "vcf" && <VcfView />}
-          {view.startsWith("doc_") && <DocumentsPage key={view} page={view} sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} truckAssignments={truckAssignments} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} editMovementTempDensite={editMovementTempDensite} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={settings.objectifFreinte} presenterName={currentUserName} appendAudit={appendAudit} flash={flash} addMovement={addMovement} deleteMovement={deleteMovement} updateTransfert={updateTransfert} />}
-          {view === "rapports" && <ReportsView sites={sites} movements={movements} inventaires={inventaires} productStocks={productStocks} truckAssignments={truckAssignments} settings={settings} stockOf={stockOf} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} />}
-          {view === "utilisateurs" && perms.canManage && <UsersView isAdmin={isAdmin} toggleUserAdmin={toggleUserAdmin} profiles={profiles} updateUserRole={updateUserRole} updateUserSites={updateUserSites} toggleUserActive={toggleUserActive} sites={sites} session={session} />}
+          {view.startsWith("doc_") && <DocumentsPage key={view} page={view} sites={sitesR} movements={movementsR} inventaires={inventairesR} productStocks={productStocks} truckAssignments={truckAssignments} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} editMovementTempDensite={editMovementTempDensite} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={settings.objectifFreinte} presenterName={currentUserName} appendAudit={appendAudit} flash={flash} addMovement={addMovement} deleteMovement={deleteMovement} updateTransfert={updateTransfert} />}
+          {view === "rapports" && <ReportsView sites={sitesR} movements={movementsR} inventaires={inventairesR} productStocks={productStocks} truckAssignments={truckAssignments} settings={settings} stockOf={stockOf} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} />}
+          {view === "utilisateurs" && perms.canManage && <UsersView isAdmin={isAdmin} toggleUserAdmin={toggleUserAdmin} profiles={profiles} updateUserRole={updateUserRole} updateUserSites={updateUserSites} toggleUserActive={toggleUserActive} sites={sitesR} session={session} />}
           {view === "personnalisation" && perms.canManage && <BrandingView settings={settings} updateTheme={updateTheme} />}
           {view === "historique" && perms.canManage && <HistoryView audit={audit} />}
-          {view === "reunions" && <ReunionsView canManage={perms.canManage} currentUserName={currentUserName} sites={sites} />}
-          {view === "stock_jour" && <StockDuJourView sites={sites} movements={movements} inventaires={inventaires} stockOf={stockOf} assignedSiteIds={profile?.assignedSiteIds || []} />}
+          {view === "reunions" && <ReunionsView canManage={perms.canManage} currentUserName={currentUserName} sites={sitesR} />}
+          {view === "stock_jour" && <StockDuJourView sites={sitesR} movements={movementsR} inventaires={inventairesR} stockOf={stockOf} assignedSiteIds={profile?.assignedSiteIds || []} />}
           </div>
         </div>
       </div>
@@ -5578,7 +5614,7 @@ function Dashboard({ sites, movements, inventaires, stockOf, purgeDemoMovements,
 /* Sites                                                                 */
 /* ------------------------------------------------------------------ */
 function SitesView({ sites, movements, inventaires, stockOf, addSite, editSite, removeSite, toggleSiteActive, productStocks, saveProductStock, truckAssignments, assignTruck, siteMeters, addSiteMeter, removeSiteMeter, siteTanks, addSiteTank, removeSiteTank, siteDepotageMeters, addSiteDepotageMeter, removeSiteDepotageMeter, toggleSiteEnginsEnabled, setSiteEnginsSource, applyEnginsGroup, siteEngins, addSiteEngin, importSiteEngins, removeSiteEngin, setSitePhoto }) {
-  const [form, setForm] = useState({ name: "", code: "", capacity: "", stockInitial: "", isMobile: false });
+  const [form, setForm] = useState({ name: "", code: "", capacity: "", stockInitial: "", isMobile: false, temporaire: false });
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [lubSiteId, setLubSiteId] = useState(LUBRICANT_SITE_IDS[0]);
@@ -5605,7 +5641,7 @@ function SitesView({ sites, movements, inventaires, stockOf, addSite, editSite, 
   const submitAdd = () => {
     if (!form.name.trim() || !form.code.trim() || !form.capacity) return;
     addSite(form);
-    setForm({ name: "", code: "", capacity: "", stockInitial: "", isMobile: false });
+    setForm({ name: "", code: "", capacity: "", stockInitial: "", isMobile: false, temporaire: false });
   };
   const startEdit = (s) => { setEditingId(s.id); setEditForm({ ...s }); };
   const saveEdit = () => { editSite(editingId, editForm); setEditingId(null); };
@@ -5732,7 +5768,7 @@ function SitesView({ sites, movements, inventaires, stockOf, addSite, editSite, 
                           ) : (
                             <div style={{ width: 34, height: 26, borderRadius: 5, background: C.bgAlt, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><ImagePlus size={13} color={C.sub} /></div>
                           )}
-                          <span>{s.name}{s.isMobile && <span style={{ marginLeft: 6 }}><Badge color={C.orange}>Camion</Badge></span>}</span>
+                          <span>{s.name}{s.isMobile && <span style={{ marginLeft: 6 }}><Badge color={C.orange}>Camion</Badge></span>}{s.temporaire && <span style={{ marginLeft: 6 }}><Badge color={C.warning}>Temporaire</Badge></span>}</span>
                         </div>
                       </td>
                       <td className="somip-mono" style={{ textAlign: "right" }}>{fmt(s.capacity)}</td>
@@ -5770,6 +5806,10 @@ function SitesView({ sites, movements, inventaires, stockOf, addSite, editSite, 
         <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0 14px", fontSize: 12.5, cursor: "pointer" }}>
           <input type="checkbox" checked={form.isMobile} onChange={(e) => setForm({ ...form, isMobile: e.target.checked })} />
           Camion (station mobile) — ex : FK253AA
+        </label>
+        <label style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "0 0 14px", fontSize: 12.5, cursor: "pointer" }}>
+          <input type="checkbox" checked={!!form.temporaire} onChange={(e) => setForm({ ...form, temporaire: e.target.checked })} style={{ marginTop: 2 }} />
+          <span><b>Site temporaire (hors réseau)</b> — pour un suivi à part : exclu des totaux, tableaux de bord, rapports et bilans. Supprimable plus tard avec tout son historique.</span>
         </label>
         <button className="somip-btn somip-btn-primary" style={{ width: "100%", justifyContent: "center" }} onClick={submitAdd} disabled={!form.name || !form.code || !form.capacity}>
           <Plus size={15} /> Ajouter le site
@@ -6060,6 +6100,54 @@ function SitesView({ sites, movements, inventaires, stockOf, addSite, editSite, 
 /* ------------------------------------------------------------------ */
 /* Saisie journalière (écran unique : réception, sortie/camion, retour) */
 /* ------------------------------------------------------------------ */
+/* ---- Suivi Petro / Total d'un site (Gare Traction) : mêmes cuves et même index, volumes AMBIANTS uniquement ----
+   Stock Petro = réceptions Petro − sorties Petro (cumul). Stock Total = stock de la cuve − stock Petro. */
+function SuiviOriginePanel({ site, movements, inventaires, date }) {
+  const [du, setDu] = useState(() => `${String(date).slice(0, 7)}-01`);
+  const [au, setAu] = useState(date);
+  useEffect(() => { setAu(date); setDu(`${String(date).slice(0, 7)}-01`); }, [date]);
+  const gas = movements.filter((m) => m.siteId === site.id && (m.product || "gasoil") === "gasoil" && (m.type === "reception" || m.type === "sortie" || m.type === "sortie_camion"));
+  const somme = (list, types, petro) => list.filter((m) => types.includes(m.type) && ((m.origine === "petro") === petro)).reduce((a, m) => a + (Number(m.quantity) || 0), 0);
+  const periode = gas.filter((m) => m.date >= du && m.date <= au);
+  const jusquAu = gas.filter((m) => m.date <= au);
+  const recP = somme(periode, ["reception"], true), recT = somme(periode, ["reception"], false);
+  const sorP = somme(periode, ["sortie", "sortie_camion"], true), sorT = somme(periode, ["sortie", "sortie_camion"], false);
+  const stockPetro = somme(jusquAu, ["reception"], true) - somme(jusquAu, ["sortie", "sortie_camion"], true);
+  const stockCuve = stockThroughDate(site, movements, au, inventaires);
+  const stockTotal = stockCuve - stockPetro;
+  const lignesPetro = gas.filter((m) => m.origine === "petro" && m.date >= du && m.date <= au).sort((a, b) => (a.date + (a.createdAt || "")).localeCompare(b.date + (b.createdAt || "")));
+  let cumul = somme(gas.filter((m) => m.date < du), ["reception"], true) - somme(gas.filter((m) => m.date < du), ["sortie", "sortie_camion"], true);
+  const avecSolde = lignesPetro.map((m) => { cumul += m.type === "reception" ? m.quantity : -m.quantity; return { m, solde: cumul }; });
+  const td = { padding: "6px 8px", textAlign: "right" };
+  return (
+    <div className="somip-panel" style={{ flex: "1 1 380px", padding: 18 }} data-testid="suivi-origine">
+      <h3 style={{ margin: "0 0 4px", fontSize: 14 }}>Suivi Petro / Total — {site.name} (litres ambiants)</h3>
+      <p style={{ margin: "0 0 10px", fontSize: 11.5, color: C.sub }}>Même cuve, même index : le produit se choisit à chaque réception et à chaque sortie. Stock Total = stock de la cuve − stock Petro.</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10, alignItems: "end" }}>
+        <Field label="Du"><input type="date" className="somip-input" value={du} onChange={(e) => setDu(e.target.value)} /></Field>
+        <Field label="Au"><input type="date" className="somip-input" value={au} onChange={(e) => setAu(e.target.value)} /></Field>
+      </div>
+      <table className="somip-table">
+        <thead><tr><th></th><th style={{ textAlign: "right" }}>Petro</th><th style={{ textAlign: "right" }}>Total</th></tr></thead>
+        <tbody>
+          <tr><td>Réceptions de la période</td><td className="somip-mono" style={td}>{fmt(recP)} L</td><td className="somip-mono" style={td}>{fmt(recT)} L</td></tr>
+          <tr><td>Sorties de la période</td><td className="somip-mono" style={td}>{fmt(sorP)} L</td><td className="somip-mono" style={td}>{fmt(sorT)} L</td></tr>
+          <tr style={{ fontWeight: 700 }}><td>Stock en cuve au {au}</td><td className="somip-mono" style={{ ...td, color: C.orange }} data-testid="stock-petro">{fmt(stockPetro)} L</td><td className="somip-mono" style={{ ...td, color: C.blue }} data-testid="stock-total">{fmt(stockTotal)} L</td></tr>
+          <tr><td style={{ color: C.sub }}>Stock total de la cuve (Petro + Total)</td><td colSpan={2} className="somip-mono" style={{ ...td, color: C.sub }}>{fmt(stockCuve)} L</td></tr>
+        </tbody>
+      </table>
+      {avecSolde.length > 0 && (
+        <table className="somip-table" style={{ marginTop: 12 }}>
+          <thead><tr><th>Date</th><th>Mouvement Petro</th><th style={{ textAlign: "right" }}>Quantité</th><th style={{ textAlign: "right" }}>Stock Petro</th></tr></thead>
+          <tbody>{avecSolde.map(({ m, solde }) => (
+            <tr key={m.id}><td>{m.date}</td><td>{m.type === "reception" ? `Réception${m.ref ? ` ${m.ref}` : ""}` : `Sortie${m.destinataire ? ` — ${m.destinataire}` : ""}`}</td><td className="somip-mono" style={{ ...td, color: m.type === "reception" ? C.success : C.danger }}>{m.type === "reception" ? "+" : "−"}{fmt(m.quantity)} L</td><td className="somip-mono" style={td}>{fmt(solde)} L</td></tr>
+          ))}</tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function DailyEntryView({ sites, movements, inventaires, productStocks, siteMeters, addMovement, addInventaire, deleteMovement, editMovementTempDensite, updateSortie, deleteInventaire, refreshSiteDate, settings, canWrite, canManage, assignedSiteIds, truckAssignments }) {
   const hasSiteRestriction = assignedSiteIds && assignedSiteIds.length > 0;
   const activeSites = sites.filter((s) => s.active !== false);
@@ -6072,9 +6160,9 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   // enregistrée (un opérateur les a parfois oubliées sur le moment) — Superviseur uniquement.
   const [editingTempId, setEditingTempId] = useState(null);
   const [editingSortieId, setEditingSortieId] = useState(null);
-  const [sortieEditForm, setSortieEditForm] = useState({ destinataire: "", indexAvant: "", indexApres: "" });
-  const startEditSortie = (m) => { setEditingSortieId(m.id); setSortieEditForm({ destinataire: m.destinataire || "", indexAvant: m.indexAvant !== undefined ? String(m.indexAvant) : "", indexApres: m.indexApres !== undefined ? String(m.indexApres) : "" }); };
-  const saveEditSortie = async () => { const ok = await updateSortie({ id: editingSortieId, ...sortieEditForm }); if (ok) setEditingSortieId(null); };
+  const [sortieEditForm, setSortieEditForm] = useState({ destinataire: "", indexAvant: "", indexApres: "", origine: "total" });
+  const startEditSortie = (m) => { setEditingSortieId(m.id); setSortieEditForm({ destinataire: m.destinataire || "", indexAvant: m.indexAvant !== undefined ? String(m.indexAvant) : "", indexApres: m.indexApres !== undefined ? String(m.indexApres) : "", origine: m.origine === "petro" ? "petro" : "total" }); };
+  const saveEditSortie = async () => { const ok = await updateSortie({ id: editingSortieId, ...sortieEditForm, origine: suiviOrigine ? sortieEditForm.origine : undefined }); if (ok) setEditingSortieId(null); };
   const [tempEditForm, setTempEditForm] = useState({ temperatureC: "", densiteObservee: "" });
   const startEditTemp = (m) => {
     setEditingTempId(m.id);
@@ -6093,6 +6181,7 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   const [chargements, setChargements] = useState([{ camion: "", quantite: "" }]);
   const [retoursCuve, setRetoursCuve] = useState([{ camion: "", quantite: "" }]);
   const [destinataire, setDestinataire] = useState("");
+  const [origineSortie, setOrigineSortie] = useState("total"); // Gare Traction : origine du produit sorti (Total / Petro)
   const [retourQty, setRetourQty] = useState("");
   const [retourNote, setRetourNote] = useState("");
   const [retourCamionTruckId, setRetourCamionTruckId] = useState("");
@@ -6124,7 +6213,11 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   const lubDensite = LUBRICANTS.find((l) => l.id === product)?.densite || 0;
   const isMobileSite = sites.find((s) => s.id === siteId)?.isMobile || false;
   const existingInv = inventaires.find((i) => i.siteId === siteId && (i.product || "gasoil") === product && i.date === date);
-  const skipVcf = isLub;
+  const siteTemp = !!sites.find((s) => s.id === siteId)?.temporaire; // site temporaire : AMBIANT uniquement (ni température/densité, ni conversion à 15 °C)
+  // Gare Traction : suivi séparé des réceptions et sorties « Petro » (ambiant seulement), même cuve et même index que Total.
+  const suiviOrigine = /gare traction/i.test(sites.find((s) => s.id === siteId)?.name || "") && !isLub;
+  const origineExtra = (o) => (suiviOrigine && o === "petro" ? { origine: "petro" } : {});
+  const skipVcf = isLub || siteTemp;
 
   useEffect(() => { if (!isLubSite) setProduct("gasoil"); }, [siteId, isLubSite]);
 
@@ -6199,13 +6292,13 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
 
   // Mesure prélevée SUR SITE à chaque réception de gasoil d'un site : obligatoire (température ET densité) dès qu'un N° de bon de livraison est saisi.
 
-  const mesureSiteActive = !isMobileSite && !isLub;
+  const mesureSiteActive = !isMobileSite && !isLub && !siteTemp;
 
   const receptionLignes = receptions.map((r) => {
 
     const qty = Number(r.quantite) || 0, tOk = nombreSaisi(r.tempSite), dOk = nombreSaisi(r.densSite);
 
-    const exigeMesure = mesureSiteActive && qty > 0 && String(r.ref || "").trim() !== "";
+    const exigeMesure = mesureSiteActive && qty > 0 && String(r.ref || "").trim() !== "" && !(suiviOrigine && r.origine === "petro");
 
     return { qty, tOk, dOk, exigeMesure, manque: exigeMesure && !(tOk && dOk), partielle: mesureSiteActive && qty > 0 && !exigeMesure && tOk !== dOk, avertissements: mesureSiteActive ? avertissementsMesureSite(r.tempSite, r.densSite) : [] };
 
@@ -6213,7 +6306,7 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
 
   const receptionsMesureOk = !receptionLignes.some((l) => l.manque);
 
-  const receptionExtra = (r, qty) => (mesureSiteActive && nombreSaisi(r.tempSite) && nombreSaisi(r.densSite) ? receptionMesureSiteFields(qty, r.tempSite, r.densSite) : vcfExtra(qty));
+  const receptionExtra = (r, qty) => (suiviOrigine && r.origine === "petro" ? { origine: "petro" } : mesureSiteActive && nombreSaisi(r.tempSite) && nombreSaisi(r.densSite) ? receptionMesureSiteFields(qty, r.tempSite, r.densSite) : vcfExtra(qty));
 
   const stockFinN = Number(stockFinMesure) || 0;
   const vcfFin = skipVcf ? null : correctVolumeTo15({ volumeAmbiant: stockFinN, tempC: tempC === "" ? NaN : Number(tempC), densiteObservee: Number(densite) || 0 });
@@ -6233,7 +6326,7 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
   const resetDayFields = () => {
     setReceptions([{ quantite: "", ref: "", tempSite: "", densSite: "" }]);
     setIndexAvant(""); setIndexApres(""); setDestinataire(""); setChargements([{ camion: "", quantite: "" }]);
-    setIndexBloque(false); setSortieDirecte("");
+    setIndexBloque(false); setSortieDirecte(""); setOrigineSortie("total");
     setCompteurReadings([{ compteur: meters[0] || "Compteur", indexAvant: "", indexApres: "" }]);
     setRetourQty(""); setRetourNote(""); setRetourCamionTruckId(""); setRetoursCuve([{ camion: "", quantite: "" }]); setRetourCuveTruckQty(""); setRetourCuveTruckNote(""); setTcSens("envoye"); setTcAutre(""); setTcQty(""); setTempC(""); setDensite("");
     setStockFinMesure(""); setCommentaireInv(""); setStockFinPhotos([]);
@@ -6271,7 +6364,7 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
           // ferait le compteur) — les chargements laitiers doivent en être déduits pour obtenir
           // la vraie vente, exactement comme en fonctionnement normal (venteStation).
           if (venteStation > 0) {
-            const ok = await addMovement({ siteId, product, type: "sortie", date, quantity: venteStation, delta: -venteStation, commentaire: "Compteur en panne — saisie directe sans index", destinataire, compteur: compteurField, ...vcfExtra(venteStation) });
+            const ok = await addMovement({ siteId, product, type: "sortie", date, ...origineExtra(origineSortie), quantity: venteStation, delta: -venteStation, commentaire: "Compteur en panne — saisie directe sans index", destinataire, compteur: compteurField, ...vcfExtra(venteStation) });
             if (!ok) return;
           }
           if (isLubSite && !isLub) {
@@ -6298,7 +6391,7 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
             remaining -= used;
             const vente = r.flow - used;
             if (vente > 0) {
-              const ok = await addMovement({ siteId, product, type: "sortie", date, quantity: vente, delta: -vente, indexAvant: Number(r.indexAvant), indexApres: Number(r.indexApres), compteur: r.compteur || undefined, destinataire, ...vcfExtra(vente) });
+              const ok = await addMovement({ siteId, product, type: "sortie", date, ...origineExtra(origineSortie), quantity: vente, delta: -vente, indexAvant: Number(r.indexAvant), indexApres: Number(r.indexApres), compteur: r.compteur || undefined, destinataire, ...vcfExtra(vente) });
               if (!ok) return;
             }
           }
@@ -6320,11 +6413,11 @@ function DailyEntryView({ sites, movements, inventaires, productStocks, siteMete
           // neutre pour le stock (delta 0, voir plus bas) — c'est lui qui s'ajuste, jamais la Sortie.
           const qty = sortieQty;
           if (qty > 0) {
-            const ok = await addMovement({ siteId, product, type: "sortie", date, quantity: qty, delta: -qty, indexAvant: Number(indexAvant), indexApres: Number(indexApres), destinataire, compteur: compteurField });
+            const ok = await addMovement({ siteId, product, type: "sortie", date, ...origineExtra(origineSortie), quantity: qty, delta: -qty, indexAvant: Number(indexAvant), indexApres: Number(indexApres), destinataire, compteur: compteurField });
             if (!ok) return;
           }
         } else {
-          const ok = await addMovement({ siteId, product, type: "sortie", date, quantity: sortieQty, delta: -sortieQty, indexAvant: Number(indexAvant), indexApres: Number(indexApres), compteur: compteurField, destinataire, ...vcfExtra(sortieQty) });
+          const ok = await addMovement({ siteId, product, type: "sortie", date, ...origineExtra(origineSortie), quantity: sortieQty, delta: -sortieQty, indexAvant: Number(indexAvant), indexApres: Number(indexApres), compteur: compteurField, destinataire, ...vcfExtra(sortieQty) });
           if (!ok) return;
         }
       }
@@ -6472,6 +6565,16 @@ return (
                   </Field>
                 </div>
               )}
+              {suiviOrigine && (
+                <div style={{ flex: "0 0 120px" }}>
+                  <Field label="Produit">
+                    <select className="somip-select" data-testid={`origine-rec-${idx}`} value={r.origine === "petro" ? "petro" : "total"} onChange={(e) => setReceptions((prev) => prev.map((row, i) => (i === idx ? { ...row, origine: e.target.value } : row)))}>
+                      <option value="total">Total</option>
+                      <option value="petro">Petro</option>
+                    </select>
+                  </Field>
+                </div>
+              )}
               {receptions.length > 1 && (
                 <button onClick={() => setReceptions((prev) => prev.filter((_, i) => i !== idx))} style={{ border: "none", background: "none", cursor: "pointer", padding: "9px 4px" }}>
                   <X size={16} color={C.danger} />
@@ -6573,6 +6676,14 @@ return (
           ) : isMultiCompteurEntry ? (
             <>
               <p style={{ margin: "10px 0 6px", fontSize: 12, fontWeight: 700, color: C.ink }}>{isLubSite ? "Sortie (compteurs — flux total : vente + chargements camions)" : isMobileSite ? "Sortie Fiche Terrain (postes)" : "Sortie (compteurs)"}</p>
+              {suiviOrigine && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "0 0 8px", fontSize: 12.5 }}>
+                  <span style={{ fontWeight: 600, color: C.sub }}>Produit sorti :</span>
+                  <label style={{ cursor: "pointer" }}><input type="radio" name="origine-sortie" checked={origineSortie !== "petro"} onChange={() => setOrigineSortie("total")} /> Total</label>
+                  <label style={{ cursor: "pointer" }}><input type="radio" name="origine-sortie" data-testid="origine-sortie-petro" checked={origineSortie === "petro"} onChange={() => setOrigineSortie("petro")} /> Petro</label>
+                  <span style={{ color: C.sub, fontSize: 11.5 }}>(si une journée mélange les deux, enregistre deux saisies : index continus)</span>
+                </div>
+              )}
               {compteurReadings.map((r, idx) => {
                 const lastIdx = r.compteur ? lastIndexForMeter(r.compteur) : undefined;
                 const mismatch = lastIdx !== undefined && r.indexAvant !== "" && Number(r.indexAvant) !== lastIdx;
@@ -6879,6 +6990,8 @@ return (
         </div>
       )}
 
+      {suiviOrigine && site && <SuiviOriginePanel site={site} movements={movements} inventaires={inventaires} date={date} />}
+
       <div className="somip-panel" style={{ flex: "1 1 380px", padding: 18 }}>
         <h3 style={{ margin: "0 0 14px", fontSize: 14 }}>Mouvements du {date} — {site?.name}{isLub && ` — ${lubLabel(siteId, product, productStocks)}`}</h3>
         <table className="somip-table">
@@ -6893,7 +7006,7 @@ return (
               const transfer = m.type === "sortie_camion" && m.camion ? transferLabel(sites, truckAssignments || [], m.camion, siteId, m.date) : "";
               return (
                 <tr key={m.id}>
-                  <td><Badge color={meta.color}>{label}</Badge></td>
+                  <td><Badge color={meta.color}>{label}</Badge>{m.origine === "petro" && <span style={{ marginLeft: 4 }}><Badge color={C.orange}>Petro</Badge></span>}</td>
                   <td style={{ color: C.sub }}>
                     {detail}
                     {m.type === "sortie" && canManage && updateSortie && editingSortieId !== m.id && (
@@ -6904,6 +7017,7 @@ return (
                         <input className="somip-input" style={{ width: 150, padding: "4px 6px", fontSize: 11.5 }} placeholder="Destinataire (ex : OKOUMA)" value={sortieEditForm.destinataire} onChange={(e) => setSortieEditForm({ ...sortieEditForm, destinataire: e.target.value })} />
                         {m.indexAvant !== undefined && <input type="number" className="somip-input" style={{ width: 105, padding: "4px 6px", fontSize: 11.5 }} placeholder="Index avant" value={sortieEditForm.indexAvant} onChange={(e) => setSortieEditForm({ ...sortieEditForm, indexAvant: e.target.value })} />}
                         {m.indexApres !== undefined && <input type="number" className="somip-input" style={{ width: 105, padding: "4px 6px", fontSize: 11.5 }} placeholder="Index après" value={sortieEditForm.indexApres} onChange={(e) => setSortieEditForm({ ...sortieEditForm, indexApres: e.target.value })} />}
+                        {suiviOrigine && <select className="somip-select" style={{ width: 90, padding: "4px 6px", fontSize: 11.5 }} value={sortieEditForm.origine} onChange={(e) => setSortieEditForm({ ...sortieEditForm, origine: e.target.value })}><option value="total">Total</option><option value="petro">Petro</option></select>}
                         <button onClick={saveEditSortie} style={{ border: "none", background: C.blue, color: "#fff", borderRadius: 5, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>OK</button>
                         <button onClick={() => setEditingSortieId(null)} style={{ border: "none", background: "none", color: C.sub, cursor: "pointer", fontSize: 11 }}>Annuler</button>
                       </div>
