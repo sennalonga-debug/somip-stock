@@ -2864,8 +2864,23 @@ export default function App() {
   // Toutes les autres pages (totaux réseau, rapports, bilans, synthèses, accueil...) ne les voient pas : sitesR / movementsR / inventairesR.
   const tempSiteIds = useMemo(() => new Set(sites.filter((s) => s.temporaire).map((s) => s.id)), [sites]);
   const sitesR = useMemo(() => (tempSiteIds.size ? sites.filter((s) => !tempSiteIds.has(s.id)) : sites), [sites, tempSiteIds]);
-  const movementsR = useMemo(() => (tempSiteIds.size ? movements.filter((m) => !tempSiteIds.has(m.siteId) && !tempSiteIds.has(m.camion) && !tempSiteIds.has(m.relatedSiteId)) : movements), [movements, tempSiteIds]);
-  const inventairesR = useMemo(() => (tempSiteIds.size ? inventaires.filter((i) => !tempSiteIds.has(i.siteId)) : inventaires), [inventaires, tempSiteIds]);
+  // Produit « Petro » (Gare Traction, mêmes cuves) : exclu de l'Exposition, des bilans matières, des tableaux de bord et des totaux.
+  // Les mouvements Petro n'existent que dans la Saisie journalière (suivi Petro / Total). Les jauges (inventaires) sont ramenées au stock « hors Petro ».
+  const movementsPetro = useMemo(() => movements.filter((m) => m.origine === "petro"), [movements]);
+  const movementsR = useMemo(() => ((tempSiteIds.size || movementsPetro.length) ? movements.filter((m) => m.origine !== "petro" && !tempSiteIds.has(m.siteId) && !tempSiteIds.has(m.camion) && !tempSiteIds.has(m.relatedSiteId)) : movements), [movements, tempSiteIds, movementsPetro]);
+  const inventairesR = useMemo(() => {
+    const base = tempSiteIds.size ? inventaires.filter((i) => !tempSiteIds.has(i.siteId)) : inventaires;
+    if (!movementsPetro.length) return base;
+    const petroAu = (siteId, date) => movementsPetro.filter((m) => m.siteId === siteId && m.date <= date).reduce((a, m) => a + (m.type === "reception" ? 1 : (m.type === "sortie" || m.type === "sortie_camion") ? -1 : 0) * (Number(m.quantity) || 0), 0);
+    const sitesPetro = new Set(movementsPetro.map((m) => m.siteId));
+    return base.map((i) => {
+      if (!sitesPetro.has(i.siteId) || (i.product || "gasoil") !== "gasoil") return i;
+      const pe = petroAu(i.siteId, i.date);
+      if (!pe) return i;
+      const k = i.vcf !== undefined && i.vcf !== null ? Number(i.vcf) : 1;
+      return { ...i, stockPhysique: i.stockPhysique - pe, stockPhysique15: i.stockPhysique15 !== undefined ? i.stockPhysique15 - pe * k : i.stockPhysique15, stockPhysiqueUsed: i.stockPhysiqueUsed !== undefined ? i.stockPhysiqueUsed - pe * (i.basisEcart === "15" || i.basisEcart === "15C" ? k : 1) : i.stockPhysiqueUsed };
+    });
+  }, [inventaires, tempSiteIds, movementsPetro]);
   const [siteMeters, setSiteMeters] = useState([]);
   // Textes de la présentation du bilan : chargés à la demande (Superviseur, page Bilans matières), table à part.
   const [bilanPresentations, setBilanPresentations] = useState([]);
@@ -4469,7 +4484,7 @@ export default function App() {
           {(view === "inventaires" || (view === "inventaire_fin_mois" && perms.canInventaireOfficiel)) && <InventairesView key={view} initialTab={view === "inventaire_fin_mois" ? "officiel" : undefined} finMois={view === "inventaire_fin_mois"} sites={sitesR} inventaires={inventairesR} movements={movementsR} truckAssignments={truckAssignments} stockOf={stockOf} stockOf15={stockOf15} addInventaire={addInventaire} addMovement={addMovement} deleteInventaire={deleteInventaire} settings={settings} updateSettings={updateSettings} canWrite={perms.canWrite} canManage={perms.canManage} canInventaireOfficiel={perms.canInventaireOfficiel} inventairesOfficiels={inventairesOfficiels} addInventaireOfficiel={addInventaireOfficiel} editInventaireOfficiel={editInventaireOfficiel} deleteInventaireOfficiel={deleteInventaireOfficiel} siteTanks={siteTanks} siteDepotageMeters={siteDepotageMeters} siteMeters={siteMeters} signInventaireOfficiel={signInventaireOfficiel} canSignSomip={perms.canSignSomip} canSignOperateur={perms.canSignOperateur} canSignTotal={perms.canSignTotal} isTotalEnergiesOnly={perms.isTotalEnergiesOnly} productStocks={productStocks} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "decades" && !perms.isTotalEnergiesOnly && !isSiteRestricted && <DecadesView C={C} canManage={perms.canManage} currentUserName={currentUserName} flash={flash} appendAudit={appendAudit} uploadPhotos={uploadPhotos} resizeImageFile={resizeImageFile} />}
           {view === "vcf" && <VcfView />}
-          {view.startsWith("doc_") && <DocumentsPage key={view} page={view} sites={sitesR} movements={movementsR} inventaires={inventairesR} productStocks={productStocks} truckAssignments={truckAssignments} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} editMovementTempDensite={editMovementTempDensite} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={settings.objectifFreinte} presenterName={currentUserName} appendAudit={appendAudit} flash={flash} addMovement={addMovement} deleteMovement={deleteMovement} updateTransfert={updateTransfert} />}
+          {view.startsWith("doc_") && <DocumentsPage key={view} page={view} petroMovements={movementsPetro} sites={sitesR} movements={movementsR} inventaires={inventairesR} productStocks={productStocks} truckAssignments={truckAssignments} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} editMovementTempDensite={editMovementTempDensite} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={settings.objectifFreinte} presenterName={currentUserName} appendAudit={appendAudit} flash={flash} addMovement={addMovement} deleteMovement={deleteMovement} updateTransfert={updateTransfert} />}
           {view === "rapports" && <ReportsView sites={sitesR} movements={movementsR} inventaires={inventairesR} productStocks={productStocks} truckAssignments={truckAssignments} settings={settings} stockOf={stockOf} canManage={perms.canManage} isSiteRestricted={isSiteRestricted} assignedSiteIds={profile?.assignedSiteIds || []} />}
           {view === "utilisateurs" && perms.canManage && <UsersView isAdmin={isAdmin} toggleUserAdmin={toggleUserAdmin} profiles={profiles} updateUserRole={updateUserRole} updateUserSites={updateUserSites} toggleUserActive={toggleUserActive} sites={sitesR} session={session} />}
           {view === "personnalisation" && perms.canManage && <BrandingView settings={settings} updateTheme={updateTheme} />}
@@ -8659,7 +8674,7 @@ function VcfView() {
 /* même contenu, les mêmes filtres et les mêmes exports partout.          */
 /* ------------------------------------------------------------------ */
 function renderReportTab(tab, ctx) {
-  const { sites, movements, inventaires, productStocks, truckAssignments, canManage, isSiteRestricted, assignedSiteIds, editMovementTempDensite, bilanPresentations, bilanPresStatus, saveBilanPresentation, objectifFreinte, presenterName, appendAudit, flash, addMovement, deleteMovement, updateTransfert } = ctx;
+  const { petroMovements, sites, movements, inventaires, productStocks, truckAssignments, canManage, isSiteRestricted, assignedSiteIds, editMovementTempDensite, bilanPresentations, bilanPresStatus, saveBilanPresentation, objectifFreinte, presenterName, appendAudit, flash, addMovement, deleteMovement, updateTransfert } = ctx;
   // Déjà filtré en amont (la page Rapports est ouverte à tous sauf les comptes TotalEnergies,
   // et "Documents & suivis" a son propre contrôle par page) — cette barrière ne doit donc pas
   // exclure en plus un compte Lecture seule sans site attribué, qui doit tout voir comme un
@@ -8672,10 +8687,10 @@ function renderReportTab(tab, ctx) {
     case "exposition": return canManage ? <ExposureReport sites={sites} movements={movements} inventaires={inventaires} truckAssignments={truckAssignments} productStocks={productStocks} /> : null;
     case "exposition_comilog": return canManage ? <ExpositionComilogReport sites={sites} movements={movements} inventaires={inventaires} truckAssignments={truckAssignments} productStocks={productStocks} /> : null;
     case "bons": return canSee ? <DeliveryNotesReport sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} canManage={canManage} editMovementTempDensite={editMovementTempDensite} /> : null;
-    case "bilansap": return canSee ? <BilansMatieresSap sites={sites} movements={movements} canManage={canManage} canEdit={!!(canManage || isSiteRestricted)} assignedSiteIds={assignedSiteIds} userName={presenterName} appendAudit={appendAudit} flash={flash}
+    case "bilansap": return canSee ? <BilansMatieresSap petroMovements={petroMovements} sites={sites} movements={movements} canManage={canManage} canEdit={!!(canManage || isSiteRestricted)} assignedSiteIds={assignedSiteIds} userName={presenterName} appendAudit={appendAudit} flash={flash}
       exportToExcel={exportToExcel} exportToPdf={exportToPdf} PresentationPanel={BilanPresentationPanel} bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={objectifFreinte} addMovement={addMovement} deleteMovement={deleteMovement} updateTransfert={updateTransfert} /> : null;
     case "ecart_mensuel": return canSee ? <EcartMensuelReport sites={sites} movements={movements} inventaires={inventaires} assignedSiteIds={assignedSiteIds} /> : null;
-    case "synthese_reseau_freinte": return canSee ? <SyntheseReseauFreinte sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} objectifFreinte={objectifFreinte} /> : null;
+    case "synthese_reseau_freinte": return canSee ? <SyntheseReseauFreinte petroMovements={petroMovements} sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} objectifFreinte={objectifFreinte} /> : null;
     case "transferts_site_recap": return canSee ? <SiteTransfersRecap sites={sites} movements={movements} assignedSiteIds={assignedSiteIds} /> : null;
     case "transferts": return canSee ? <TransfersReport sites={sites} movements={movements} truckAssignments={truckAssignments} /> : null;
     case "transferts_camions": return canSee ? <TruckTransfersReport sites={sites} movements={movements} /> : null;
@@ -10023,7 +10038,7 @@ function EcartMensuelReport({ sites, movements, inventaires, assignedSiteIds }) 
 /* ---- Transferts entre sites (ex-Tableau de bord) ---- */
 /* ---- Synthèse réseau — freinte : tous les sites côte à côte + total réseau, à partir des Bilans matières du mois ----
    Même calcul que le Bilan matières : écart = stock physique − stock théorique ; freinte (‰) = écart / ventes × 1000. Lecture seule. */
-function SyntheseReseauFreinte({ sites, movements, assignedSiteIds, objectifFreinte }) {
+function SyntheseReseauFreinte({ petroMovements, sites, movements, assignedSiteIds, objectifFreinte }) {
   const d0 = new Date(); const dp = new Date(d0.getFullYear(), d0.getMonth() - 1, 1);
   const [month, setMonth] = useState(`${dp.getFullYear()}-${pad2(dp.getMonth() + 1)}`);
   const [etat, setEtat] = useState({ loading: true, erreur: null, bilans: [], precs: [], recs: {} });
@@ -10051,7 +10066,7 @@ function SyntheseReseauFreinte({ sites, movements, assignedSiteIds, objectifFrei
 
   const lignes = useMemo(() => fixes.map((x) => {
     const bilanX = etat.bilans.find((b) => b.site_id === x.id) || null;
-    const l = lignePresentation({ site: x, bilan: bilanX, prec: etat.precs.find((b) => b.site_id === x.id) || null, movements, recFiges: bilanX && etat.recs ? etat.recs[bilanX.id] : undefined });
+    const l = lignePresentation({ site: x, bilan: bilanX, prec: etat.precs.find((b) => b.site_id === x.id) || null, movements, petroMovements, recFiges: bilanX && etat.recs ? etat.recs[bilanX.id] : undefined });
     if (l.etat !== "ok") return { site: x, etat: l.etat };
     const v = l.ligne.ventes15, ecart = l.ligne.ecart;
     const taux = v > 0 ? (ecart / v) * 1000 : null;

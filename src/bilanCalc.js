@@ -336,26 +336,44 @@ export const compterMessages = (messages) => ({ erreurs: messages.filter((m) => 
 //   bilan = ligne de bilan_matieres ; prec = bilan du mois précédent (stock fin) ; rec = receptionsDuMois(...)
 // ---------------------------------------------------------------------
 const nombreOuNull = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
-export function calculerSynthese({ bilan, prec, rec }) {
+// Stock « Petro » (ambiant) à déduire d'un bilan : le produit Petro livré dans les mêmes cuves (Gare Traction) n'entre pas dans le bilan.
+// debut = stock Petro à la veille du 1er du mois ; fin = stock Petro à la fin du mois (ou à aujourd'hui si le mois n'est pas terminé).
+export function petroDeduction(petroMovements, siteId, periodKey) {
+  const liste = (petroMovements || []).filter((m) => m.siteId === siteId && (m.product || "gasoil") === "gasoil" && m.origine === "petro");
+  if (!liste.length) return { debut: 0, fin: 0 };
+  const [y, mo] = String(periodKey).split("-").map(Number);
+  const dernier = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+  const auj = new Date().toISOString().slice(0, 10);
+  const jusqua = auj < dernier && auj.startsWith(periodKey) ? auj : dernier;
+  const solde = (ok) => liste.filter(ok).reduce((a, m) => a + (m.type === "reception" ? 1 : m.type === "sortie" || m.type === "sortie_camion" ? -1 : 0) * (Number(m.quantity) || 0), 0);
+  return { debut: solde((m) => m.date < `${periodKey}-01`), fin: solde((m) => m.date <= jusqua) };
+}
+export function calculerSynthese({ bilan, prec, rec, petro }) {
   const hist = bilan.statut === "historique";
   const debutSaisi = nombreOuNull(bilan.stock_debut15);
   const precFin = prec && (prec.statut === "historique" || (prec.stock_fin_ambiant !== null && prec.stock_fin_ambiant !== undefined)) ? nombreOuNull(prec.stock_fin15) : null;
-  const stockDebut = debutSaisi !== null ? debutSaisi : precFin;
-  const stockFin = hist ? nombreOuNull(bilan.stock_fin15) : (bilan.stock_fin_ambiant !== null && bilan.stock_fin_ambiant !== undefined ? nombreOuNull(bilan.stock_fin15) : null);
+  const ratio = (v15, amb) => (Number(amb) > 0 && v15 !== null && v15 !== undefined ? Number(v15) / Number(amb) : 1);
+  const petroDebut = !hist && petro ? Number(petro.debut) || 0 : 0, petroFin = !hist && petro ? Number(petro.fin) || 0 : 0;
+  const debutBrut = debutSaisi !== null ? debutSaisi : precFin;
+  const ratioDebut = debutSaisi !== null ? ratio(bilan.stock_debut15, bilan.stock_debut_ambiant) : ratio(prec?.stock_fin15, prec?.stock_fin_ambiant);
+  const stockDebut = debutBrut !== null ? debutBrut - petroDebut * ratioDebut : null;
+  const finBrut = hist ? nombreOuNull(bilan.stock_fin15) : (bilan.stock_fin_ambiant !== null && bilan.stock_fin_ambiant !== undefined ? nombreOuNull(bilan.stock_fin15) : null);
+  const stockFin = finBrut !== null ? finBrut - petroFin * ratio(bilan.stock_fin15, bilan.stock_fin_ambiant) : null;
+  const petroExclu = (petroDebut || petroFin) ? { debut: petroDebut, fin: petroFin } : null;
   const receptions = hist ? nombreOuNull(bilan.reception15) : (rec ? rec.total15 : 0);
   const ventes = nombreOuNull(bilan.ventes15) || 0;
   const transferts = nombreOuNull(bilan.transferts15) || 0;
   const complet = stockDebut !== null && stockFin !== null;
   const calc = complet ? calculerBilan({ stockDebut15: stockDebut, receptions15: receptions, ventes15: ventes, transferts15: transferts, stockFin15: stockFin }) : null;
-  return { stockDebut, stockDebutPropose: debutSaisi === null && precFin !== null, stockFin, receptions, ventes, transferts, calc, complet };
+  return { stockDebut, stockDebutPropose: debutSaisi === null && precFin !== null, stockFin, receptions, ventes, transferts, calc, complet, petroExclu };
 }
 
 // Ligne d'un site pour la présentation PowerPoint (même structure que l'ancien module).
 //   etat : « absent » (aucun bilan), « incomplet » (stock début ou fin manquant : écart non calculable) ou « ok ».
-export function lignePresentation({ site, bilan, prec, movements, recFiges }) {
+export function lignePresentation({ site, bilan, prec, movements, recFiges, petroMovements }) {
   if (!bilan) return { etat: "absent" };
   const rec = recFiges ? recDepuisLignes(recFiges) : receptionsDuMois(movements, bilan.site_id, bilan.period_key);
-  const synthese = calculerSynthese({ bilan, prec, rec });
+  const synthese = calculerSynthese({ bilan, prec, rec, petro: petroDeduction(petroMovements, bilan.site_id, bilan.period_key) });
   if (!synthese.complet) return { etat: "incomplet", statut: bilan.statut, synthese };
   return {
     etat: "ok", statut: bilan.statut, synthese,
@@ -387,7 +405,7 @@ export function construireDocumentBilan({ siteName, periodKey, periodLabel, stat
     ...(ventesParLigne && ventesParLigne.labels.length > 1 ? ventesParLigne.labels.map((lab, k) => [`   dont ${lab}`, ventesParLigne.volume15[k], "Ventes de la ligne"]) : []),
     ["± Transferts entre sites", s.transferts, "Saisie par mois, à l'ambiant : reçus − envoyés"],
     ["= Stock théorique fin", c ? c.theorique : (s.stockDebut !== null ? s.stockDebut + s.receptions - s.ventes + s.transferts : null), "Début + réceptions − ventes ± transferts"],
-    ["Stock physique fin (jaugeage)", s.stockFin, s.stockFin === null ? "Non saisi" : "Mesuré à la jauge, ramené à 15 °C"],
+    ["Stock physique fin (jaugeage)", s.stockFin, s.stockFin === null ? "Non saisi" : s.petroExclu && s.petroExclu.fin ? `Jauge à 15 °C moins le stock Petro (${Math.round(s.petroExclu.fin).toLocaleString("fr-FR")} L ambiants, exclu du bilan)` : "Mesuré à la jauge, ramené à 15 °C"],
     ["Écart (physique − théorique)", c ? c.ecart : null, c ? (c.sens === "gain" ? "Gain" : c.sens === "perte" ? "Perte" : "Aucun écart") : "Stock début ou stock fin manquant"],
   ];
   const pct = c && c.ecartPct !== null ? c.ecartPct : null;

@@ -11,7 +11,7 @@
 // =====================================================================
 import React, { useState, useMemo, useRef, useEffect, forwardRef, useImperativeHandle } from "react";
 import { supabase } from "./supabaseClient.js";
-import { receptionsDuMois, recDepuisLignes, receptionsAReprendre, ligneReceptionPourBilan, chargerReceptionsFigees, calculerSynthese, lignePresentation, construireDocumentBilan, calculerVente, calculerJourVentes, totauxParLigne, totauxVentes, joursDuMois, convertir15, lireNombre, decadesDuMois, calculerDecade, totauxDecades, transfertsParDecade, transfertsEntreSites, transfertsDecadesAuto, messagesVentes, messagesTransferts, messagesGeneraux, trierMessages, compterMessages, TEMP_MIN_PLAUSIBLE, TEMP_MAX_PLAUSIBLE, DENSITE_VENTE_DEFAUT } from "./bilanCalc.js";
+import { petroDeduction, receptionsDuMois, recDepuisLignes, receptionsAReprendre, ligneReceptionPourBilan, chargerReceptionsFigees, calculerSynthese, lignePresentation, construireDocumentBilan, calculerVente, calculerJourVentes, totauxParLigne, totauxVentes, joursDuMois, convertir15, lireNombre, decadesDuMois, calculerDecade, totauxDecades, transfertsParDecade, transfertsEntreSites, transfertsDecadesAuto, messagesVentes, messagesTransferts, messagesGeneraux, trierMessages, compterMessages, TEMP_MIN_PLAUSIBLE, TEMP_MAX_PLAUSIBLE, DENSITE_VENTE_DEFAUT } from "./bilanCalc.js";
 
 const MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -892,7 +892,7 @@ function DocImpression({ doc }) {
 //   (même synthèse que l'écran). Les textes (autonomie, natures, justificatifs, conclusion, recommandations)
 //   et la génération du .pptx sont ceux du panneau « Présentation » existant (passé en paramètre).
 // ---------------------------------------------------------------------
-function PresentationSites({ sites, movements, month, year, canManage, userName, PresentationPanel, bilanPresentations, bilanPresStatus, saveBilanPresentation, objectifFreinte, onRetour }) {
+function PresentationSites({ petroMovements, sites, movements, month, year, canManage, userName, PresentationPanel, bilanPresentations, bilanPresStatus, saveBilanPresentation, objectifFreinte, onRetour }) {
   const key = `${year}-${pad2(month)}`;
   const prevKey = month === 1 ? `${year - 1}-12` : `${year}-${pad2(month - 1)}`;
   const [etat, setEtat] = useState({ loading: true, erreur: null, lignes: [] });
@@ -908,7 +908,7 @@ function PresentationSites({ sites, movements, month, year, canManage, userName,
         if (cur.error) throw cur.error;
         const recs = await chargerReceptionsFigees(supabase, (cur.data || []).map((b) => b.id));
         if (off) return;
-        const lignes = sites.map((s) => { const b = (cur.data || []).find((x) => x.site_id === s.id) || null; return { site: s, ...lignePresentation({ site: s, bilan: b, prec: prev.error ? null : (prev.data || []).find((x) => x.site_id === s.id) || null, movements, recFiges: b ? recs[b.id] : undefined }) }; });
+        const lignes = sites.map((s) => { const b = (cur.data || []).find((x) => x.site_id === s.id) || null; return { site: s, ...lignePresentation({ site: s, bilan: b, prec: prev.error ? null : (prev.data || []).find((x) => x.site_id === s.id) || null, movements, petroMovements, recFiges: b ? recs[b.id] : undefined }) }; });
         setEtat({ loading: false, erreur: null, lignes });
         setCoche(Object.fromEntries(lignes.filter((l) => l.etat === "ok").map((l) => [l.site.id, true])));
       } catch (e) { if (!off) setEtat({ loading: false, erreur: erreurLisible(e), lignes: [] }); }
@@ -975,7 +975,7 @@ function PresentationSites({ sites, movements, month, year, canManage, userName,
   );
 }
 
-export default function BilansMatieresSap({ addMovement, deleteMovement, updateTransfert, sites = [], movements = [], canManage = false, canEdit = false, assignedSiteIds = [], userName = "", appendAudit, flash, exportToExcel, exportToPdf, PresentationPanel, bilanPresentations = [], bilanPresStatus = "idle", saveBilanPresentation, objectifFreinte = 3 }) {
+export default function BilansMatieresSap({ petroMovements = [], addMovement, deleteMovement, updateTransfert, sites = [], movements = [], canManage = false, canEdit = false, assignedSiteIds = [], userName = "", appendAudit, flash, exportToExcel, exportToPdf, PresentationPanel, bilanPresentations = [], bilanPresStatus = "idle", saveBilanPresentation, objectifFreinte = 3 }) {
   const selectableSites = useMemo(() => sites.filter((s) => !s.isMobile && (!assignedSiteIds?.length || assignedSiteIds.includes(s.id))), [sites, assignedSiteIds]);
   const d0 = new Date(); const dPrev = new Date(d0.getFullYear(), d0.getMonth() - 1, 1); // par défaut : le mois qui vient de se terminer
   const [sel, setSel] = useState({ siteId: "", month: dPrev.getMonth() + 1, year: dPrev.getFullYear() });
@@ -1293,7 +1293,8 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
 
   // ---------------- Calculs de la synthèse (tout à 15 °C) ----------------
   const hist = bilan?.statut === "historique";
-  const syn = bilan ? calculerSynthese({ bilan, prec, rec }) : null; // même définition que les exports et la présentation PowerPoint
+  const petro = useMemo(() => (bilan ? petroDeduction(petroMovements, bilan.site_id, bilan.period_key) : null), [petroMovements, bilan]);
+  const syn = bilan ? calculerSynthese({ bilan, prec, rec, petro }) : null; // même définition que les exports et la présentation PowerPoint
   const lignesSynthese = syn ? 8 : 0;
   const nbLignes = tab === "synthese" ? lignesSynthese : tab === "receptions" ? rec?.lignes.length || 0 : tab === "ventes" ? joursSaisis : tab === "stocks" ? 2 : tab === "transferts" ? nbTransferts : 0;
   const editable = bilan?.statut === "brouillon" && canEdit;
@@ -1304,7 +1305,7 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
 
   // ---------------- Écran de sélection ----------------
   if (screen === "presentation") {
-    return <PresentationSites sites={selectableSites} movements={movements} month={sel.month} year={sel.year} canManage={canManage} userName={userName} PresentationPanel={PresentationPanel}
+    return <PresentationSites petroMovements={petroMovements} sites={selectableSites} movements={movements} month={sel.month} year={sel.year} canManage={canManage} userName={userName} PresentationPanel={PresentationPanel}
       bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={objectifFreinte} onRetour={() => setScreen("select")} />;
   }
   if (screen === "select") {
@@ -1369,6 +1370,11 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
     </tr>
   );
   const c = syn.calc;
+  const petroNote = syn.petroExclu ? (
+    <p className="sap-msg sap-msg-warn" style={{ margin: "0 0 10px" }} data-testid="petro-exclu">
+      Produit Petro exclu de ce bilan : stock Petro déduit du stock début ({fmtL(syn.petroExclu.debut)} L) et du stock fin ({fmtL(syn.petroExclu.fin)} L) ; réceptions et sorties Petro non comptées.
+    </p>
+  ) : null;
   const cnt = verif ? compterMessages(verif.messages) : null;
   return (
     <div className="sap-root" data-testid="sap-bilan">
@@ -1409,6 +1415,7 @@ export default function BilansMatieresSap({ addMovement, deleteMovement, updateT
       </div>
       {hist && <div className="sap-banner" data-testid="sap-historique">Bilan historique (saisi avec l'ancien module) : affiché en lecture seule, avec les valeurs enregistrées.</div>}
       {bilan.statut === "valide" && <div className="sap-banner-ok" data-testid="sap-valide">Bilan validé et verrouillé : seul le Superviseur peut le rouvrir{canManage ? " (bouton « Rouvrir »)" : ""}.</div>}
+      {petroNote}
       <div className="sap-tabs" role="tablist">
         {[["synthese", "Synthèse", "chart"], ["ventes", "Ventes journalières", "up"], ["transferts", "Transferts", "swap"], ["receptions", "Réceptions", "down"], ["stocks", "Stocks début / fin", "db"]].map(([id, label, ic]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={`sap-tab ${tab === id ? "on" : ""}`} onClick={() => { setTab(id); if (id === "ventes" && !hist) setVentesOuvert(true); if (id === "stocks" && !hist) setStocksOuvert(true); if (id === "transferts" && !hist) setTransfertsOuvert(true); }}><Ico n={ic} s={15} />{label}</button>
