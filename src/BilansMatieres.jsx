@@ -1013,6 +1013,7 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
   const periodLabel = `${MOIS[(pM || 1) - 1]} ${pY}`;
 
   // Réceptions figées du bilan (null = ancien mode : calculées sur le registre tant que le script SQL n'est pas exécuté)
+  const [modeAmb, setModeAmb] = useState(false);   // false = bilan à 15 °C, true = bilan à l'ambiant
   const [recFiges, setRecFiges] = useState(null);
   const [recDu, setRecDu] = useState("");
   const [recAu, setRecAu] = useState("");
@@ -1196,7 +1197,7 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
       const doc = construireDocumentBilan({
         siteName: site?.name || bilan.site_id, periodKey: bilan.period_key, periodLabel, statutLabel: st.label.replace(" 🔒", ""),
         entete: { creePar: bilan.created_by, creeLe: bilan.created_at, modifiePar: bilan.modified_by || bilan.created_by, modifieLe: bilan.modified_at || bilan.created_at, validePar: bilan.statut === "valide" ? bilan.valide_par : null, valideLe: bilan.valide_le },
-        synthese: syn, ventesParLigne: !hist && ventesParLigne && ventesParLigne.labels.length > 1 ? ventesParLigne : null, observation: bilan.commentaire || "", ventes: det.ventes || null, transferts: det.transferts || null, stocks: det.stocks || null,
+        synthese: syn, ambiant: mA, ventesParLigne: !hist && ventesParLigne && ventesParLigne.labels.length > 1 ? ventesParLigne : null, observation: bilan.commentaire || "", ventes: det.ventes || null, transferts: det.transferts || null, stocks: det.stocks || null,
         receptions: { lignes: rec.lignes.map((l) => ({ date: l.date, ref: l.ref, quantity: l.quantity, temperatureC: l.temperatureC, densiteObservee: l.densiteObservee, volume15: l.volume15, converti: l.converti })), total15: rec.total15, totalAmbiant: rec.lignes.reduce((a, l) => a + (l.quantity || 0), 0) },
       });
       if (format === "excel") { exportToExcel(`${doc.filename}.xlsx`, doc.sheets); setMsg({ type: "ok", text: `Export Excel généré (${doc.filename}.xlsx).` }); }
@@ -1294,7 +1295,11 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
   // ---------------- Calculs de la synthèse (tout à 15 °C) ----------------
   const hist = bilan?.statut === "historique";
   const petro = useMemo(() => (bilan ? petroDeduction(petroMovements, bilan.site_id, bilan.period_key) : null), [petroMovements, bilan]);
-  const syn = bilan ? calculerSynthese({ bilan, prec, rec, petro }) : null; // même définition que les exports et la présentation PowerPoint
+  const syn15 = bilan ? calculerSynthese({ bilan, prec, rec, petro }) : null; // même définition que les exports et la présentation PowerPoint
+  const ambDispo = !!(syn15 && syn15.amb);
+  const mA = modeAmb && ambDispo;                       // bouton « Passer à l'ambiant » : même bilan en volumes ambiants
+  const syn = mA ? { ...syn15, ...syn15.amb } : syn15;
+  const uniteLib = mA ? "ambiant" : "15 °C";
   const lignesSynthese = syn ? 8 : 0;
   const nbLignes = tab === "synthese" ? lignesSynthese : tab === "receptions" ? rec?.lignes.length || 0 : tab === "ventes" ? joursSaisis : tab === "stocks" ? 2 : tab === "transferts" ? nbTransferts : 0;
   const editable = bilan?.statut === "brouillon" && canEdit;
@@ -1390,6 +1395,7 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
         {bilan.statut === "valide" && canManage
           ? <button className="sap-btn" onClick={rouvrir} disabled={occupe} title="Rouvrir le bilan (Superviseur)"><Ico n="undo" />Rouvrir</button>
           : <button className="sap-btn sap-btn-ok" onClick={valider} disabled={!(canManage && bilan.statut === "brouillon") || occupe} title={canManage ? (bilan.statut === "brouillon" ? "Vérification complète puis verrouillage du bilan" : "Bilan non modifiable") : "Réservé au Superviseur"}><Ico n="shield" />Valider</button>}
+        <button className={`sap-btn${mA ? " sap-btn-main" : ""}`} onClick={() => setModeAmb((x) => !x)} disabled={hist} data-testid="sap-btn-ambiant" title={hist ? "Bilan historique : pas de volumes ambiants enregistrés" : mA ? "Revenir au bilan à 15 °C" : "Afficher le même bilan en volumes ambiants"}><Ico n="swap" />{mA ? "Revenir à 15 °C" : "Passer à l'ambiant"}</button>
         <button className="sap-btn" onClick={() => exporter("excel")} disabled={!exportToExcel || occupe} title={exportToExcel ? "Exporter la synthèse et le détail en Excel" : "Export indisponible"}><Ico n="sheet" />Exporter Excel</button>
         <button className="sap-btn" onClick={() => exporter("pdf")} disabled={!exportToPdf || occupe} title={exportToPdf ? "Exporter la synthèse et le détail en PDF" : "Export indisponible"}><Ico n="pdf" />Exporter PDF</button>
         <button className="sap-btn" onClick={() => exporter("print")} disabled={occupe} title="Imprimer la synthèse et le détail"><Ico n="print" />Imprimer</button>
@@ -1415,6 +1421,7 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
       </div>
       {hist && <div className="sap-banner" data-testid="sap-historique">Bilan historique (saisi avec l'ancien module) : affiché en lecture seule, avec les valeurs enregistrées.</div>}
       {bilan.statut === "valide" && <div className="sap-banner-ok" data-testid="sap-valide">Bilan validé et verrouillé : seul le Superviseur peut le rouvrir{canManage ? " (bouton « Rouvrir »)" : ""}.</div>}
+      {mA && <div className="sap-banner" data-testid="sap-mode-ambiant">Bilan affiché en volumes AMBIANTS (sans correction à 15 °C) : stocks saisis à la jauge, réceptions des bons, ventes vendues. Les exports suivent l'affichage.</div>}
       {petroNote}
       <div className="sap-tabs" role="tablist">
         {[["synthese", "Synthèse", "chart"], ["ventes", "Ventes journalières", "up"], ["transferts", "Transferts", "swap"], ["receptions", "Réceptions", "down"], ["stocks", "Stocks début / fin", "db"]].map(([id, label, ic]) => (
@@ -1426,15 +1433,15 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
           <>
             <div className="sap-kpis" data-testid="sap-kpis">
               <div className="sap-kpi sap-kpi-debut"><span className="sap-kpi-ic"><Ico n="db" s={22} /></span><div>
-                <div className="sap-kpi-label">Stock début 15 °C</div>
+                <div className="sap-kpi-label">Stock début {uniteLib}</div>
                 <div className="sap-kpi-val" data-testid="kpi-debut">{fmtL(syn.stockDebut)}{" "}<small>L</small></div>
                 <div className="sap-kpi-sub">{syn.stockDebut === null ? "Non disponible" : syn.stockDebutPropose ? "Proposé : fin du mois précédent" : "Saisi"}</div></div></div>
               <div className="sap-kpi sap-kpi-rec"><span className="sap-kpi-ic"><Ico n="down" s={22} /></span><div>
-                <div className="sap-kpi-label">Réceptions 15 °C</div>
+                <div className="sap-kpi-label">Réceptions {uniteLib}</div>
                 <div className="sap-kpi-val" data-testid="kpi-rec">{fmtL(syn.receptions)}{" "}<small>L</small></div>
                 <div className="sap-kpi-sub">{hist ? "Saisie manuelle (ancien module)" : `${rec.lignes.length} bon(s) de livraison`}</div></div></div>
               <div className="sap-kpi sap-kpi-ven"><span className="sap-kpi-ic"><Ico n="up" s={22} /></span><div>
-                <div className="sap-kpi-label">Ventes 15 °C</div>
+                <div className="sap-kpi-label">Ventes {uniteLib}</div>
                 <div className="sap-kpi-val" data-testid="kpi-ven">{fmtL(syn.ventes)}{" "}<small>L</small></div>
                 <div className="sap-kpi-sub">{hist ? "Saisie manuelle (ancien module)" : "Total des ventes journalières"}</div></div></div>
               <div className={`sap-kpi ${c ? (c.ecart > 0 ? "sap-kpi-gain" : c.ecart < 0 ? "sap-kpi-perte" : "sap-kpi-neutre") : "sap-kpi-neutre"}`}><span className="sap-kpi-ic"><Ico n={c ? (c.ecart > 0 ? "gain" : c.ecart < 0 ? "perte" : "egal") : "egal"} s={22} /></span><div>
@@ -1446,15 +1453,15 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
               <div className="sap-card-h"><Ico n="list" s={17} />Compte de stock</div>
               <div className="sap-card-b">
           <table className="sap-table sap-compte" data-testid="sap-synthese">
-            <thead><tr><th>Poste</th><th className="sap-num">Volume à 15 °C (L)</th><th>Remarque</th></tr></thead>
+            <thead><tr><th>Poste</th><th className="sap-num">{mA ? "Volume ambiant (L)" : "Volume à 15 °C (L)"}</th><th>Remarque</th></tr></thead>
             <tbody>
               {ligne("debut", "Stock début de mois", syn.stockDebut, syn.stockDebut === null ? "Non disponible : pas de bilan du mois précédent" : syn.stockDebutPropose ? "Proposé : stock fin du mois précédent" : "Saisi")}
               {ligne("rec", "+ Réceptions", syn.receptions, hist ? "Saisie manuelle (ancien module)" : `${rec.lignes.length} bon(s) de livraison du registre${rec.nbSansMesure ? ` — ⚠ ${rec.nbSansMesure} sans température/densité (compté en ambiant)` : ""}`)}
               {ligne("ven", "− Ventes", syn.ventes, hist ? "Saisie manuelle (ancien module)" : "Total des ventes journalières (mis à jour par la base)")}
-              {!hist && ventesParLigne && ventesParLigne.labels.length > 1 && ventesParLigne.labels.map((lab, k) => ligne(`ven${k}`, <span style={{ paddingLeft: 18 }}>dont {lab}</span>, ventesParLigne.volume15[k], "Ventes de la ligne (à 15 °C)"))}
+              {!hist && ventesParLigne && ventesParLigne.labels.length > 1 && ventesParLigne.labels.map((lab, k) => ligne(`ven${k}`, <span style={{ paddingLeft: 18 }}>dont {lab}</span>, mA ? ventesParLigne.ambiant[k] : ventesParLigne.volume15[k], mA ? "Ventes de la ligne (ambiant)" : "Ventes de la ligne (à 15 °C)"))}
               {ligne("tr", "± Transferts entre sites", syn.transferts, hist ? "Saisie manuelle (ancien module)" : "Saisie par mois, à l'ambiant (équilibre des stocks) : reçus − envoyés", { signed: true })}
               {ligne("theo", "= Stock théorique fin", c ? c.theorique : syn.stockDebut !== null ? syn.stockDebut + syn.receptions - syn.ventes + syn.transferts : null, "Début + réceptions − ventes ± transferts", { total: true })}
-              {ligne("phys", "Stock physique fin (jaugeage)", syn.stockFin, syn.stockFin === null ? "Non saisi" : "Mesuré à la jauge, ramené à 15 °C", { bold: true })}
+              {ligne("phys", "Stock physique fin (jaugeage)", syn.stockFin, syn.stockFin === null ? "Non saisi" : mA ? "Mesuré à la jauge (ambiant)" : "Mesuré à la jauge, ramené à 15 °C", { bold: true })}
               {ligne("ecart", "Écart (physique − théorique)", c ? c.ecart : null, c ? (c.sens === "gain" ? "Gain" : c.sens === "perte" ? "Perte" : "Aucun écart") : "Stock début ou stock fin manquant", { total: true, final: true, signed: true, cls: c ? clsSigne(c.ecart) : "" })}
               {ligne("pct", "Écart en % des ventes", c ? c.ecartPct : null, c && c.ecartPct === null ? "Aucune vente sur le mois" : "Écart ÷ ventes du mois", { pct: true, cls: c ? clsSigne(c.ecart) : "" })}
             </tbody>

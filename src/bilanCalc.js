@@ -365,7 +365,18 @@ export function calculerSynthese({ bilan, prec, rec, petro }) {
   const transferts = nombreOuNull(bilan.transferts15) || 0;
   const complet = stockDebut !== null && stockFin !== null;
   const calc = complet ? calculerBilan({ stockDebut15: stockDebut, receptions15: receptions, ventes15: ventes, transferts15: transferts, stockFin15: stockFin }) : null;
-  return { stockDebut, stockDebutPropose: debutSaisi === null && precFin !== null, stockFin, receptions, ventes, transferts, calc, complet, petroExclu };
+  // Même compte de stock, à l'AMBIANT (volumes lus à la jauge / au bon, sans correction de température).
+  let amb = null;
+  if (!hist) {
+    const debA = debutSaisi !== null ? nombreOuNull(bilan.stock_debut_ambiant) : (precFin !== null ? nombreOuNull(prec.stock_fin_ambiant) : null);
+    const finA = nombreOuNull(bilan.stock_fin_ambiant);
+    const sDebA = debA !== null ? debA - petroDebut : null, sFinA = finA !== null ? finA - petroFin : null;
+    const recA = rec ? Number(rec.totalAmbiant) || 0 : 0, venA = nombreOuNull(bilan.ventes_ambiant) || 0;
+    const compA = sDebA !== null && sFinA !== null;
+    amb = { stockDebut: sDebA, stockFin: sFinA, receptions: recA, ventes: venA, transferts, complet: compA,
+      calc: compA ? calculerBilan({ stockDebut15: sDebA, receptions15: recA, ventes15: venA, transferts15: transferts, stockFin15: sFinA }) : null };
+  }
+  return { stockDebut, stockDebutPropose: debutSaisi === null && precFin !== null, stockFin, receptions, ventes, transferts, calc, complet, petroExclu, amb };
 }
 
 // Ligne d'un site pour la présentation PowerPoint (même structure que l'ancien module).
@@ -394,15 +405,16 @@ const fJ = (j) => (j ? `${j.slice(8, 10)}/${j.slice(5, 7)}/${j.slice(0, 4)}` : "
 const fDH = (iso) => (iso ? espaces(new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })) : "");
 const slug = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
-export function construireDocumentBilan({ siteName, periodKey, periodLabel, statutLabel, entete = {}, synthese, observation = "", ventes = null, transferts = null, receptions = { lignes: [], total15: 0, totalAmbiant: 0 }, stocks = null, ventesParLigne = null }) {
+export function construireDocumentBilan({ siteName, periodKey, periodLabel, statutLabel, entete = {}, synthese, observation = "", ventes = null, transferts = null, receptions = { lignes: [], total15: 0, totalAmbiant: 0 }, stocks = null, ventesParLigne = null, ambiant = false }) {
   const s = synthese, c = s.calc;
+  const uni = ambiant ? "Volume ambiant (L)" : "Volume à 15 °C (L)";
   const nbJours = ventes ? ventes.lignes.length : 0;
   const remDebut = s.stockDebut === null ? "Non disponible" : s.stockDebutPropose ? "Proposé : stock fin du mois précédent" : "Saisi";
   const poste = [
     ["Stock début de mois", s.stockDebut, remDebut],
     ["+ Réceptions", s.receptions, `${receptions.lignes.length} bon(s) de livraison`],
     ["− Ventes", s.ventes, "Total des ventes journalières"],
-    ...(ventesParLigne && ventesParLigne.labels.length > 1 ? ventesParLigne.labels.map((lab, k) => [`   dont ${lab}`, ventesParLigne.volume15[k], "Ventes de la ligne"]) : []),
+    ...(ventesParLigne && ventesParLigne.labels.length > 1 ? ventesParLigne.labels.map((lab, k) => [`   dont ${lab}`, ambiant ? ventesParLigne.ambiant[k] : ventesParLigne.volume15[k], "Ventes de la ligne"]) : []),
     ["± Transferts entre sites", s.transferts, "Saisie par mois, à l'ambiant : reçus − envoyés"],
     ["= Stock théorique fin", c ? c.theorique : (s.stockDebut !== null ? s.stockDebut + s.receptions - s.ventes + s.transferts : null), "Début + réceptions − ventes ± transferts"],
     ["Stock physique fin (jaugeage)", s.stockFin, s.stockFin === null ? "Non saisi" : s.petroExclu && s.petroExclu.fin ? `Jauge à 15 °C moins le stock Petro (${Math.round(s.petroExclu.fin).toLocaleString("fr-FR")} L ambiants, exclu du bilan)` : "Mesuré à la jauge, ramené à 15 °C"],
@@ -411,7 +423,7 @@ export function construireDocumentBilan({ siteName, periodKey, periodLabel, stat
   const pct = c && c.ecartPct !== null ? c.ecartPct : null;
   const signed = new Set(["± Transferts entre sites", "Écart (physique − théorique)"]);
   const sections = [{
-    heading: "Synthèse", columns: ["Poste", "Volume à 15 °C (L)", "Remarque"],
+    heading: "Synthèse", columns: ["Poste", uni, "Remarque"],
     rows: [...poste.map(([p, v, r]) => [p, v === null ? "—" : signed.has(p) ? fLs(v) : fL(v), r]), ["Écart en % des ventes", pct === null ? "—" : `${pct > 0 ? "+" : ""}${fDec(pct, 2)} %`, pct === null ? (c ? "Aucune vente sur le mois" : "") : "Écart ÷ ventes du mois"]],
   }];
   if (observation && observation.trim()) sections.push({ heading: "Observation", columns: ["Observation du mois"], rows: [[observation.trim()]] });
@@ -420,7 +432,7 @@ export function construireDocumentBilan({ siteName, periodKey, periodLabel, stat
   if (entete.validePar) { infos.push(["Validé par", entete.validePar], ["Validé le", fDH(entete.valideLe)]); }
   if (ventes && ventes.densite) infos.push(["Densité de vente (kg/m³)", ventes.densite]);
   if (observation && observation.trim()) infos.push(["Observation", observation.trim()]);
-  sheets.push({ name: "Synthèse", rows: [...poste.map(([p, v, r]) => ({ Poste: p, "Volume à 15 °C (L)": v === null ? null : Math.round(v * 100) / 100, Remarque: r })), { Poste: "Écart en % des ventes", "Volume à 15 °C (L)": pct === null ? null : Math.round(pct * 10000) / 10000, Remarque: "Écart ÷ ventes du mois (en %)" }] });
+  sheets.push({ name: "Synthèse", rows: [...poste.map(([p, v, r]) => ({ Poste: p, [uni]: v === null ? null : Math.round(v * 100) / 100, Remarque: r })), { Poste: "Écart en % des ventes", [uni]: pct === null ? null : Math.round(pct * 10000) / 10000, Remarque: "Écart ÷ ventes du mois (en %)" }] });
   sheets.push({ name: "Informations", rows: infos.map(([Champ, Valeur]) => ({ Champ, Valeur })) });
 
   if (stocks) {
