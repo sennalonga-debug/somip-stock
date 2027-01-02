@@ -149,8 +149,10 @@ export function receptionsDuMois(movements, siteId, periodKey) {
 
 // Réceptions FIGÉES d'un bilan : lignes enregistrées dans la table bilan_receptions (saisies du bilan,
 // elles ne bougent plus quand une réception est ajoutée plus tard au registre).
-export function recDepuisLignes(rows) {
-  const lignes = (rows || []).map((r) => ({
+export function recDepuisLignes(rows, petroMovements) {
+  // Réceptions Petro : jamais comptées dans un bilan, même si elles figuraient déjà dans les réceptions figées.
+  const petroIds = new Set((petroMovements || []).map((m) => String(m.id)));
+  const lignes = (rows || []).filter((r) => !petroIds.has(String(r.movement_id))).map((r) => ({
     id: r.id, movementId: r.movement_id, date: r.jour, ref: r.ref || "", quantity: Number(r.quantite_ambiant) || 0,
     temperatureC: r.temperature_c === null || r.temperature_c === undefined ? undefined : Number(r.temperature_c),
     densiteObservee: r.densite_obs === null || r.densite_obs === undefined ? undefined : Number(r.densite_obs),
@@ -353,13 +355,15 @@ export function calculerSynthese({ bilan, prec, rec, petro }) {
   const debutSaisi = nombreOuNull(bilan.stock_debut15);
   const precFin = prec && (prec.statut === "historique" || (prec.stock_fin_ambiant !== null && prec.stock_fin_ambiant !== undefined)) ? nombreOuNull(prec.stock_fin15) : null;
   const ratio = (v15, amb) => (Number(amb) > 0 && v15 !== null && v15 !== undefined ? Number(v15) / Number(amb) : 1);
-  const petroDebut = !hist && petro ? Number(petro.debut) || 0 : 0, petroFin = !hist && petro ? Number(petro.fin) || 0 : 0;
+  const petroInfoDebut = !hist && petro ? Number(petro.debut) || 0 : 0, petroInfoFin = !hist && petro ? Number(petro.fin) || 0 : 0;
+  // Les stocks début / fin du bilan sont saisis en stock TOTAL seulement (hors Petro) : aucune déduction.
+  const petroDebut = 0, petroFin = 0;
   const debutBrut = debutSaisi !== null ? debutSaisi : precFin;
   const ratioDebut = debutSaisi !== null ? ratio(bilan.stock_debut15, bilan.stock_debut_ambiant) : ratio(prec?.stock_fin15, prec?.stock_fin_ambiant);
   const stockDebut = debutBrut !== null ? debutBrut - petroDebut * ratioDebut : null;
   const finBrut = hist ? nombreOuNull(bilan.stock_fin15) : (bilan.stock_fin_ambiant !== null && bilan.stock_fin_ambiant !== undefined ? nombreOuNull(bilan.stock_fin15) : null);
   const stockFin = finBrut !== null ? finBrut - petroFin * ratio(bilan.stock_fin15, bilan.stock_fin_ambiant) : null;
-  const petroExclu = (petroDebut || petroFin) ? { debut: petroDebut, fin: petroFin } : null;
+  const petroExclu = (petroInfoDebut || petroInfoFin) ? { debut: petroInfoDebut, fin: petroInfoFin } : null;
   const receptions = hist ? nombreOuNull(bilan.reception15) : (rec ? rec.total15 : 0);
   const ventes = nombreOuNull(bilan.ventes15) || 0;
   const transferts = nombreOuNull(bilan.transferts15) || 0;
@@ -383,7 +387,7 @@ export function calculerSynthese({ bilan, prec, rec, petro }) {
 //   etat : « absent » (aucun bilan), « incomplet » (stock début ou fin manquant : écart non calculable) ou « ok ».
 export function lignePresentation({ site, bilan, prec, movements, recFiges, petroMovements }) {
   if (!bilan) return { etat: "absent" };
-  const rec = recFiges ? recDepuisLignes(recFiges) : receptionsDuMois(movements, bilan.site_id, bilan.period_key);
+  const rec = recFiges ? recDepuisLignes(recFiges, petroMovements) : receptionsDuMois(movements, bilan.site_id, bilan.period_key);
   const synthese = calculerSynthese({ bilan, prec, rec, petro: petroDeduction(petroMovements, bilan.site_id, bilan.period_key) });
   if (!synthese.complet) return { etat: "incomplet", statut: bilan.statut, synthese };
   return {

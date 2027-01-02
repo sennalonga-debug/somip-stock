@@ -1017,7 +1017,7 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
   const [recFiges, setRecFiges] = useState(null);
   const [recDu, setRecDu] = useState("");
   const [recAu, setRecAu] = useState("");
-  const rec = useMemo(() => (bilan ? (recFiges ? recDepuisLignes(recFiges) : receptionsDuMois(movements, bilan.site_id, bilan.period_key)) : null), [movements, bilan, recFiges]);
+  const rec = useMemo(() => (bilan ? (recFiges ? recDepuisLignes(recFiges, petroMovements) : receptionsDuMois(movements, bilan.site_id, bilan.period_key)) : null), [movements, bilan, recFiges, petroMovements]);
 
   const obsDirty = !!bilan && bilan.statut === "brouillon" && canEdit && obs !== (bilan.commentaire || "");
   const nbModifiees = nbModifVentes + nbModifStocks + nbModifTransferts + (obsDirty ? 1 : 0);
@@ -1377,7 +1377,7 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
   const c = syn.calc;
   const petroNote = syn.petroExclu ? (
     <p className="sap-msg sap-msg-warn" style={{ margin: "0 0 10px" }} data-testid="petro-exclu">
-      Produit Petro exclu de ce bilan : stock Petro déduit du stock début ({fmtL(syn.petroExclu.debut)} L) et du stock fin ({fmtL(syn.petroExclu.fin)} L) ; réceptions et sorties Petro non comptées.
+      Produit Petro exclu de ce bilan : réceptions et sorties Petro non comptées. Les stocks début et fin saisis doivent être le stock Total seulement (stock Petro en cuve à la fin du mois : {fmtL(syn.petroExclu.fin)} L, pour information).
     </p>
   ) : null;
   const cnt = verif ? compterMessages(verif.messages) : null;
