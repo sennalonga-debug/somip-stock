@@ -975,6 +975,106 @@ function PresentationSites({ petroMovements, sites, movements, month, year, canM
   );
 }
 
+// ---------------------------------------------------------------------
+// Rapport des transferts du mois : par site (envoyés / reçus / net, tels qu'ils sont comptés dans les bilans)
+// et par couple Expéditeur → Destinataire et par décade (table « bilan_transferts_couples », alimentée à l'import).
+// ---------------------------------------------------------------------
+function RapportTransferts({ sites, month, year, exportToExcel, exportToPdf, onRetour }) {
+  const periodKey = `${year}-${pad2(month)}`;
+  const label = `${MOIS[month - 1]} ${year}`;
+  const [etat, setEtat] = useState({ loading: true, erreur: null, parSite: [], couples: [] });
+  const [msg, setMsg] = useState(null);
+  const nom = (id) => sites.find((x) => String(x.id) === String(id))?.name || id;
+  useEffect(() => {
+    let off = false;
+    (async () => {
+      const b = await supabase.from("bilan_matieres").select("id, site_id, statut").eq("period_type", "mensuel").eq("period_key", periodKey);
+      if (off) return;
+      if (b.error) { setEtat({ loading: false, erreur: erreurLisible(b.error), parSite: [], couples: [] }); return; }
+      const ids = (b.data || []).map((x) => x.id);
+      const t = ids.length ? await supabase.from("bilan_transferts").select("bilan_id, transferts_ambiant, retours_ambiant").in("bilan_id", ids) : { data: [] };
+      if (off) return;
+      if (t.error) { setEtat({ loading: false, erreur: erreurLisible(t.error), parSite: [], couples: [] }); return; }
+      const c = await supabase.from("bilan_transferts_couples").select("decade, expediteur, destinataire, litres").eq("period_key", periodKey); // table absente = pas de détail
+      if (off) return;
+      const parSite = sites.map((s) => {
+        const bil = (b.data || []).find((x) => String(x.site_id) === String(s.id));
+        const lignes = bil ? (t.data || []).filter((x) => x.bilan_id === bil.id) : [];
+        return { id: s.id, nom: s.name, bilan: !!bil, statut: bil?.statut, envoyes: lignes.reduce((a, l) => a + Number(l.transferts_ambiant || 0), 0), recus: lignes.reduce((a, l) => a + Number(l.retours_ambiant || 0), 0) };
+      });
+      const map = new Map();
+      (c.error ? [] : c.data || []).forEach((r) => {
+        const k = `${r.expediteur}|${r.destinataire}`;
+        const g = map.get(k) || { exp: r.expediteur, dest: r.destinataire, d: [0, 0, 0] };
+        g.d[Number(r.decade) - 1] += Number(r.litres) || 0; map.set(k, g);
+      });
+      setEtat({ loading: false, erreur: null, parSite, couples: [...map.values()].sort((x, y) => (nom(x.exp) + nom(x.dest)).localeCompare(nom(y.exp) + nom(y.dest))) });
+    })();
+    return () => { off = true; };
+  }, [periodKey, sites]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { parSite, couples } = etat;
+  const lignesSite = parSite.filter((x) => x.envoyes || x.recus || x.bilan);
+  const totEnv = lignesSite.reduce((a, x) => a + x.envoyes, 0), totRec = lignesSite.reduce((a, x) => a + x.recus, 0);
+  const totD = [0, 1, 2].map((k) => couples.reduce((a, x) => a + x.d[k], 0)), totCouples = totD.reduce((a, x) => a + x, 0);
+  const equilibre = Math.round(totEnv) === Math.round(totRec);
+  const sansBilan = parSite.filter((x) => !x.bilan).map((x) => x.nom);
+  const doc = () => {
+    const sections = [
+      { heading: "Transferts par site (comptés dans les bilans)", columns: ["Site", "Envoyés (L)", "Reçus (L)", "Effet sur le stock (L)"],
+        rows: lignesSite.map((x) => [x.nom, fmtL(x.envoyes), fmtL(x.recus), fmtSigned(x.recus - x.envoyes)]), totalsRow: ["Total", fmtL(totEnv), fmtL(totRec), fmtSigned(totRec - totEnv)] },
+    ];
+    if (couples.length) sections.push({ heading: "Détail par couple Expéditeur → Destinataire et par décade", columns: ["Expéditeur → Destinataire", "D1 (01-10)", "D2 (11-20)", "D3 (21-fin)", "Total (L)"],
+      rows: couples.map((x) => [`${nom(x.exp)} → ${nom(x.dest)}`, fmtL(x.d[0]), fmtL(x.d[1]), fmtL(x.d[2]), fmtL(x.d[0] + x.d[1] + x.d[2])]), totalsRow: ["Total", fmtL(totD[0]), fmtL(totD[1]), fmtL(totD[2]), fmtL(totCouples)] });
+    return sections;
+  };
+  const exporterExcel = () => {
+    if (!exportToExcel) return;
+    const sheets = [{ name: "Par site", rows: [...lignesSite.map((x) => ({ Site: x.nom, "Envoyés (L)": x.envoyes, "Reçus (L)": x.recus, "Effet sur le stock (L)": x.recus - x.envoyes })), { Site: "Total", "Envoyés (L)": totEnv, "Reçus (L)": totRec, "Effet sur le stock (L)": totRec - totEnv }] }];
+    if (couples.length) sheets.push({ name: "Par couple", rows: [...couples.map((x) => ({ Expéditeur: nom(x.exp), Destinataire: nom(x.dest), D1: x.d[0], D2: x.d[1], D3: x.d[2], "Total (L)": x.d[0] + x.d[1] + x.d[2] })), { Expéditeur: "Total", Destinataire: "", D1: totD[0], D2: totD[1], D3: totD[2], "Total (L)": totCouples }] });
+    exportToExcel(`Rapport_transferts_${periodKey}.xlsx`, sheets); setMsg({ type: "ok", text: "Export Excel généré." });
+  };
+  const exporterPdf = async () => {
+    if (!exportToPdf) return;
+    try { await exportToPdf({ filename: `Rapport_transferts_${periodKey}.pdf`, title: "Transferts de carburant entre sites", subtitle: "Volumes ambiants", period: label, sections: doc().map((x) => { const e = (t) => String(t).replace(/[\u202f\u00a0]/g, " ").replace(/\u2212/g, "-"); return { heading: e(x.heading), columns: x.columns.map(e), rows: x.rows.map((r) => r.map(e)), totalsRow: x.totalsRow ? x.totalsRow.map(e) : undefined }; }) }); setMsg({ type: "ok", text: "Export PDF généré." }); }
+    catch (e) { setMsg({ type: "err", text: erreurLisible(e) }); }
+  };
+  return (
+    <div className="sap-root" data-testid="sap-rapport-transferts">
+      <style>{STYLE}</style>
+      <div className="sap-shell"><div className="sap-shell-id"><span className="sap-kicker">BILMAT · Rapport</span><h2 className="sap-title">Rapport des transferts<small>{label}</small></h2></div></div>
+      <div className="sap-toolbar">
+        <button className="sap-btn sap-btn-ghost" onClick={onRetour}><Ico n="back" />Retour</button>
+        <button className="sap-btn" onClick={exporterExcel} disabled={!exportToExcel || etat.loading}><Ico n="sheet" />Exporter Excel</button>
+        <button className="sap-btn" onClick={exporterPdf} disabled={!exportToPdf || etat.loading}><Ico n="pdf" />Exporter PDF</button>
+        <button className="sap-btn" onClick={() => window.print()} disabled={etat.loading}><Ico n="print" />Imprimer</button>
+      </div>
+      <div className="sap-body">
+        {msg && <p className={`sap-msg sap-msg-${msg.type === "err" ? "err" : "ok"}`}>{msg.text}</p>}
+        {etat.loading && <p className="sap-muted">Chargement…</p>}
+        {etat.erreur && <p className="sap-msg sap-msg-err">{etat.erreur}</p>}
+        {!etat.loading && !etat.erreur && (
+          <>
+            <div className="sap-card"><div className="sap-card-h"><Ico n="swap" s={17} />Transferts par site — {label}</div><div className="sap-card-b">
+              <table className="sap-table" data-testid="rt-par-site"><thead><tr><th>Site</th><th className="sap-num">Envoyés (L)</th><th className="sap-num">Reçus (L)</th><th className="sap-num">Effet sur le stock (L)</th></tr></thead>
+                <tbody>{lignesSite.map((x) => <tr key={x.id}><td>{x.nom}</td><td className="sap-num">{fmtL(x.envoyes)}</td><td className="sap-num">{fmtL(x.recus)}</td><td className="sap-num">{fmtSigned(x.recus - x.envoyes)}</td></tr>)}
+                  <tr className="sap-total"><td>Total</td><td className="sap-num">{fmtL(totEnv)}</td><td className="sap-num">{fmtL(totRec)}</td><td className="sap-num">{fmtSigned(totRec - totEnv)}</td></tr></tbody></table>
+              <p className={`sap-msg sap-msg-${equilibre ? "ok" : "warn"}`} style={{ margin: "10px 0 0" }} data-testid="rt-equilibre">{equilibre ? "Équilibre : le total envoyé est égal au total reçu." : `Écart : ${fmtL(totEnv - totRec)} L envoyés de plus que reçus (ou l'inverse) : un transfert manque d'un côté.`}</p>
+              {sansBilan.length > 0 && <p className="sap-muted" style={{ margin: "6px 0 0" }}>Sans bilan ce mois-ci : {sansBilan.join(", ")}.</p>}
+            </div></div>
+            <div className="sap-card"><div className="sap-card-h"><Ico n="list" s={17} />Détail par couple Expéditeur → Destinataire</div><div className="sap-card-b">
+              {couples.length ? (
+                <table className="sap-table" data-testid="rt-couples"><thead><tr><th>Expéditeur → Destinataire</th><th className="sap-num">D1 (01-10)</th><th className="sap-num">D2 (11-20)</th><th className="sap-num">D3 (21-fin)</th><th className="sap-num">Total (L)</th></tr></thead>
+                  <tbody>{couples.map((x) => <tr key={`${x.exp}|${x.dest}`}><td>{nom(x.exp)} → {nom(x.dest)}</td><td className="sap-num">{fmtL(x.d[0])}</td><td className="sap-num">{fmtL(x.d[1])}</td><td className="sap-num">{fmtL(x.d[2])}</td><td className="sap-num">{fmtL(x.d[0] + x.d[1] + x.d[2])}</td></tr>)}
+                    <tr className="sap-total"><td>Total</td><td className="sap-num">{fmtL(totD[0])}</td><td className="sap-num">{fmtL(totD[1])}</td><td className="sap-num">{fmtL(totD[2])}</td><td className="sap-num">{fmtL(totCouples)}</td></tr></tbody></table>
+              ) : <p className="sap-muted">Aucun détail par couple enregistré pour ce mois (il est chargé avec le fichier de transferts du mois).</p>}
+            </div></div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function BilansMatieresSap({ petroMovements = [], addMovement, deleteMovement, updateTransfert, sites = [], movements = [], canManage = false, canEdit = false, assignedSiteIds = [], userName = "", appendAudit, flash, exportToExcel, exportToPdf, PresentationPanel, bilanPresentations = [], bilanPresStatus = "idle", saveBilanPresentation, objectifFreinte = 3 }) {
   const selectableSites = useMemo(() => sites.filter((s) => !s.isMobile && (!assignedSiteIds?.length || assignedSiteIds.includes(s.id))), [sites, assignedSiteIds]);
   const d0 = new Date(); const dPrev = new Date(d0.getFullYear(), d0.getMonth() - 1, 1); // par défaut : le mois qui vient de se terminer
@@ -1313,6 +1413,9 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
     return <PresentationSites petroMovements={petroMovements} sites={selectableSites} movements={movements} month={sel.month} year={sel.year} canManage={canManage} userName={userName} PresentationPanel={PresentationPanel}
       bilanPresentations={bilanPresentations} bilanPresStatus={bilanPresStatus} saveBilanPresentation={saveBilanPresentation} objectifFreinte={objectifFreinte} onRetour={() => setScreen("select")} />;
   }
+  if (screen === "rapportTransferts") {
+    return <RapportTransferts sites={selectableSites} month={sel.month} year={sel.year} exportToExcel={exportToExcel} exportToPdf={exportToPdf} onRetour={() => setScreen("select")} />;
+  }
   if (screen === "select") {
     return (
       <div className="sap-root" data-testid="sap-select" onKeyDown={(e) => { if (e.key === "F8") { e.preventDefault(); executer(); } }}>
@@ -1320,6 +1423,7 @@ export default function BilansMatieresSap({ petroMovements = [], addMovement, de
         <div className="sap-shell"><div className="sap-shell-id"><span className="sap-kicker">Transaction BILMAT</span><h2 className="sap-title">Bilan matières<small>Sélection</small></h2></div></div>
         <div className="sap-toolbar">
           <button className="sap-btn sap-btn-main" onClick={executer} disabled={loading || !siteId} title="Exécuter (F8)"><Ico n="play" />{loading ? "Chargement…" : "Exécuter (F8)"}</button>
+          <button className="sap-btn" onClick={() => setScreen("rapportTransferts")} data-testid="sap-btn-rapport-transferts" title="Transferts entre sites du mois choisi : par site et par couple Expéditeur → Destinataire"><Ico n="swap" />Rapport des transferts</button>
           {canManage && PresentationPanel && <button className="sap-btn" onClick={() => setScreen("presentation")} data-testid="sap-btn-presentation" title="Présentation PowerPoint de plusieurs sites, pour le mois choisi"><Ico n="slides" />Présentation PowerPoint (plusieurs sites)…</button>}
         </div>
         <div className="sap-form">
